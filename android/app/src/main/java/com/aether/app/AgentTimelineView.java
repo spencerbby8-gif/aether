@@ -160,6 +160,8 @@ final class AgentTimelineView extends LinearLayout {
                 block.addView(stepRow(phase, step, i, firstStep + i));
             }
         }
+        Log.d("AETHER", "phaseBlock: synthetic=" + phase.synthetic + " steps=" + phase.steps.size()
+                + " blockChildren=" + block.getChildCount());
 
         LayoutParams lp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);

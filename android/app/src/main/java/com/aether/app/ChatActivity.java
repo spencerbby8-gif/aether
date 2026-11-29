@@ -1223,17 +1223,19 @@ public class ChatActivity extends AppCompatActivity {
         }
 
         private void dumpViews(View v, StringBuilder d, int depth) {
-            if (depth > 6) return;
+            if (depth > 9) return;
             String indent = "  ".repeat(depth);
             if (v instanceof TextView) {
                 d.append(indent).append("TextView text=[").append(((TextView) v).getText().toString())
                  .append("] vis=").append(v.getVisibility())
                  .append(" w=").append(v.getWidth()).append(" h=").append(v.getHeight()).append("\n");
-            }
-            if (v instanceof ViewGroup) {
-                ViewGroup vg = (ViewGroup) v;
-                for (int i = 0; i < vg.getChildCount(); i++) {
-                    dumpViews(vg.getChildAt(i), d, depth + 1);
+            } else if (v instanceof ViewGroup) {
+                d.append(indent).append(v.getClass().getSimpleName())
+                 .append(" vis=").append(v.getVisibility())
+                 .append(" alpha=").append(v.getAlpha())
+                 .append(" children=").append(((ViewGroup) v).getChildCount()).append("\n");
+                for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) {
+                    dumpViews(((ViewGroup) v).getChildAt(i), d, depth + 1);
                 }
             }
         }
