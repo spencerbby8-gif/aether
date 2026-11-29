@@ -197,10 +197,16 @@ public class LiveExecutionHandshakeTest {
         Field field = target.getClass().getDeclaredField(name); field.setAccessible(true); field.set(target, value);
     }
     private void click(String text) {
-        UiObject2 object = device.wait(Until.findObject(By.text(text)), 7000); assertNotNull(object); object.click(); device.waitForIdle();
+        UiObject2 object = device.wait(Until.findObject(By.text(text)), 7000); assertNotNull(object); object.click();
+        // Do NOT call device.waitForIdle() here: the streaming UI never reaches a
+        // stable idle state (the 200ms tick + streaming indicator keep the UI busy),
+        // so waitForIdle() blocks for ~10s. That delay lets the engine's
+        // complete.await(10s) timeout fire and collapse the command strip before
+        // the next assertVisible runs. The wait(Until.findObject(...)) calls in
+        // assertVisible/assertNotNull already poll for the element.
     }
     private void clickId(String id) {
-        UiObject2 object = device.wait(Until.findObject(By.res(PKG + ":id/" + id)), 7000); assertNotNull(object); object.click(); device.waitForIdle();
+        UiObject2 object = device.wait(Until.findObject(By.res(PKG + ":id/" + id)), 7000); assertNotNull(object); object.click();
     }
     private void assertVisible(String text) { assertNotNull("Missing " + text, device.wait(Until.findObject(By.textContains(text)), 7000)); }
     private void shot(String name) { device.waitForIdle(); assertTrue(device.takeScreenshot(new File(output, name + ".png"))); }
