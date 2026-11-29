@@ -234,6 +234,15 @@ public class LiveExecutionHandshakeTest {
                     while ((line = reader.readLine()) != null) sb.append(line);
                     reader.close();
                     found = sb.indexOf(text) >= 0;
+                    if (!found) {
+                        android.util.Log.e("AETHER_TEST",
+                                "dump size=" + sb.length() + " containsDeny=" +
+                                sb.contains("Deny") + " containsApprove=" +
+                                sb.contains("Approve") + " containsCommand=" +
+                                sb.contains("printf"));
+                    }
+                } else {
+                    android.util.Log.e("AETHER_TEST", "dump file not found");
                 }
             } catch (Exception e) {
                 android.util.Log.e("AETHER_TEST", "dump failed: " + e);
