@@ -215,26 +215,26 @@ public class LiveExecutionHandshakeTest {
         UiObject2 object = device.wait(Until.findObject(By.res(PKG + ":id/" + id)), 7000); assertNotNull(object); object.click();
     }
     private void assertVisible(String text) {
-        // Poll with findObject() + sleep (never waitForIdle, which blocks ~10s
-        // on the streaming UI's 200ms tick). Try multiple selector strategies.
+        // device.findObject() internally calls waitForIdle() via getWindowRoots(),
+        // which blocks ~10s on the streaming UI's 200ms tick. Bypass it by
+        // using UiAutomation.getFocusedWindowRoot() directly -- that path
+        // does NOT call waitForIdle(). Poll with short sleeps between attempts.
+        android.app.UiAutomation uiAutomation =
+                androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getUiAutomation();
         UiObject2 found = null;
         long deadline = System.currentTimeMillis() + 5000;
         while (System.currentTimeMillis() < deadline) {
-            found = device.findObject(By.textContains(text));
-            if (found == null) found = device.findObject(By.textContains("$ " + text));
-            if (found == null) found = device.findObject(By.textContains("printf"));
+            android.view.accessibility.AccessibilityNodeInfo root = uiAutomation.getFocusedWindowRoot();
+            if (root != null) {
+                java.util.List<android.view.accessibility.AccessibilityNodeInfo> nodes =
+                        root.findAccessibilityNodeInfos(By.textContains(text));
+                if (nodes != null && !nodes.isEmpty()) {
+                    found = new UiObject2(nodes.get(0));
+                }
+                root.recycle();
+            }
             if (found != null) break;
             try { Thread.sleep(150); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
-        }
-        if (found == null) {
-            // DEBUG: dump ALL TextViews UiAutomator can see
-            StringBuilder dump = new StringBuilder("UIAUTO DUMP for missing: " + text + "\n");
-            java.util.List<UiObject2> tvs = device.findObjects(By.clazz("android.widget.TextView"));
-            dump.append("  TextView count: ").append(tvs.size()).append("\n");
-            for (UiObject2 n : tvs) {
-                dump.append("  [").append(n.getText()).append("]\n");
-            }
-            android.util.Log.e("AETHER_TEST", dump.toString());
         }
         assertNotNull("Missing " + text, found);
     }
