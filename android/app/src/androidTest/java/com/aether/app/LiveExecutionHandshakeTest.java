@@ -236,9 +236,9 @@ public class LiveExecutionHandshakeTest {
                     found = sb.indexOf(text) >= 0;
                     if (!found) {
                         System.out.println("AETHER_TEST dump size=" + sb.length() +
-                                " containsDeny=" + sb.contains("Deny") +
-                                " containsApprove=" + sb.contains("Approve") +
-                                " containsCommand=" + sb.contains("printf"));
+                                " containsDeny=" + (sb.indexOf("Deny") >= 0) +
+                                " containsApprove=" + (sb.indexOf("Approve") >= 0) +
+                                " containsCommand=" + (sb.indexOf("printf") >= 0));
                     }
                 } else {
                     System.out.println("AETHER_TEST dump file not found");
