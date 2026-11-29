@@ -9,6 +9,7 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -305,6 +306,8 @@ final class AgentTimelineView extends LinearLayout {
                         ? "$ " + step.detail : step.detail, 11, Ui.DIM);
                 if ("run_command".equals(step.tool)) detail.setTypeface(Ui.mono(context));
                 detail.setTextIsSelectable(true);
+                Log.d("AETHER", "stepRow detail text=[" + detail.getText().toString()
+                        + "] tool=" + step.tool + " expanded=" + expanded);
                 well.addView(detail);
             }
             if (step.chars > 0) {

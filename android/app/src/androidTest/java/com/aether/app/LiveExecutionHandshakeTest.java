@@ -208,7 +208,25 @@ public class LiveExecutionHandshakeTest {
     private void clickId(String id) {
         UiObject2 object = device.wait(Until.findObject(By.res(PKG + ":id/" + id)), 7000); assertNotNull(object); object.click();
     }
-    private void assertVisible(String text) { assertNotNull("Missing " + text, device.wait(Until.findObject(By.textContains(text)), 7000)); }
+    private void assertVisible(String text) {
+        UiObject2 found = device.wait(Until.findObject(By.textContains(text)), 3000);
+        if (found != null) { assertNotNull("Missing " + text, found); return; }
+        // DEBUG: dump all visible text for diagnosis
+        StringBuilder dump = new StringBuilder("VIEW DUMP for missing text: " + text + "\n");
+        UiObject2[] nodes = device.findObjects(By.clazz("android.widget.TextView"));
+        for (UiObject2 n : nodes) {
+            String t = n.getText();
+            if (t != null && !t.isEmpty()) dump.append("  TextView: [").append(t).append("]\n");
+        }
+        UiObject2[] all = device.findObjects(new UiSelector());
+        for (UiObject2 n : all) {
+            String t = n.getText();
+            if (t != null && !t.isEmpty()) dump.append("  node: cls=").append(n.getClassName())
+                .append(" text=[").append(t).append("]\n");
+        }
+        android.util.Log.e("AETHER_TEST", dump.toString());
+        assertNotNull("Missing " + text, found);
+    }
     private void shot(String name) { device.waitForIdle(); assertTrue(device.takeScreenshot(new File(output, name + ".png"))); }
 
     private static final class TestEngine implements AutoCloseable {
