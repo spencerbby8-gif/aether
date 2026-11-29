@@ -213,12 +213,12 @@ public class LiveExecutionHandshakeTest {
         if (found != null) { assertNotNull("Missing " + text, found); return; }
         // DEBUG: dump all visible text for diagnosis
         StringBuilder dump = new StringBuilder("VIEW DUMP for missing text: " + text + "\n");
-        UiObject2[] nodes = device.findObjects(By.clazz("android.widget.TextView"));
+        java.util.List<UiObject2> nodes = device.findObjects(By.clazz("android.widget.TextView"));
         for (UiObject2 n : nodes) {
             String t = n.getText();
             if (t != null && !t.isEmpty()) dump.append("  TextView: [").append(t).append("]\n");
         }
-        UiObject2[] all = device.findObjects(new UiSelector());
+        java.util.List<UiObject2> all = device.findObjects(new UiSelector());
         for (UiObject2 n : all) {
             String t = n.getText();
             if (t != null && !t.isEmpty()) dump.append("  node: cls=").append(n.getClassName())
