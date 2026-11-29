@@ -215,24 +215,31 @@ public class LiveExecutionHandshakeTest {
         UiObject2 object = device.wait(Until.findObject(By.res(PKG + ":id/" + id)), 7000); assertNotNull(object); object.click();
     }
     private void assertVisible(String text) {
-        // device.findObject() internally calls waitForIdle() via UiDevice.wait(),
-        // which blocks ~10s on the streaming UI's 200ms tick. Bypass it by
-        // using device.getWindowRoots() directly + findAccessibilityNodeInfos,
-        // which does NOT call waitForIdle(). Poll with short sleeps.
+        // device.findObject() blocks ~10s because UiAutomator's idle detection
+        // cannot detect idle on the streaming UI's 200ms tick. Bypass the Java
+        // API entirely: use "uiautomator dump" shell command to dump the
+        // accessibility tree to a file, then search the XML for the text.
+        // This never calls waitForIdle().
         boolean found = false;
         long deadline = System.currentTimeMillis() + 5000;
         while (!found && System.currentTimeMillis() < deadline) {
-            java.util.List<android.view.accessibility.AccessibilityNodeInfo> roots =
-                    device.getWindowRoots();
-            for (android.view.accessibility.AccessibilityNodeInfo root : roots) {
-                java.util.List<android.view.accessibility.AccessibilityNodeInfo> nodes =
-                        root.findAccessibilityNodeInfos(By.textContains(text));
-                if (nodes != null && !nodes.isEmpty()) { found = true; }
-                root.recycle();
-                if (found) break;
+            try {
+                device.executeShellCommand("uiautomator dump /sdcard/aether_dump.xml");
+                java.io.File dump = new java.io.File("/sdcard/aether_dump.xml");
+                if (dump.exists()) {
+                    java.io.BufferedReader reader = new java.io.BufferedReader(
+                            new java.io.FileReader(dump));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = reader.readLine()) != null) sb.append(line);
+                    reader.close();
+                    found = sb.indexOf(text) >= 0;
+                }
+            } catch (Exception e) {
+                android.util.Log.e("AETHER_TEST", "dump failed: " + e);
             }
             if (!found) {
-                try { Thread.sleep(150); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+                try { Thread.sleep(200); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
             }
         }
         assertTrue("Missing " + text, found);
