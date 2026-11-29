@@ -1204,6 +1204,37 @@ public class ChatActivity extends AppCompatActivity {
                    fold. Scroll it into view so the live command text is visible
                    to the user (and to the instrumentation selectors). */
                 scrollBottom();
+                /* DEBUG: dump the list view hierarchy 500ms later to see
+                   what UiAutomator should be able to see. */
+                ui.postDelayed(() -> {
+                    StringBuilder d = new StringBuilder("LIST DUMP:\n");
+                    d.append("  list vis=").append(list.getVisibility())
+                     .append(" w=").append(list.getWidth()).append(" h=").append(list.getHeight()).append("\n");
+                    for (int i = 0; i < list.getChildCount(); i++) {
+                        View child = list.getChildAt(i);
+                        d.append("  child[").append(i).append("] cls=").append(child.getClass().getSimpleName())
+                         .append(" vis=").append(child.getVisibility())
+                         .append(" w=").append(child.getWidth()).append(" h=").append(child.getHeight()).append("\n");
+                        dumpViews(child, d, 1);
+                    }
+                    Log.d("AETHER", d.toString());
+                }, 500);
+            }
+        }
+
+        private void dumpViews(View v, StringBuilder d, int depth) {
+            if (depth > 6) return;
+            String indent = "  ".repeat(depth);
+            if (v instanceof TextView) {
+                d.append(indent).append("TextView text=[").append(((TextView) v).getText().toString())
+                 .append("] vis=").append(v.getVisibility())
+                 .append(" w=").append(v.getWidth()).append(" h=").append(v.getHeight()).append("\n");
+            }
+            if (v instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) v;
+                for (int i = 0; i < vg.getChildCount(); i++) {
+                    dumpViews(vg.getChildAt(i), d, depth + 1);
+                }
             }
         }
 
