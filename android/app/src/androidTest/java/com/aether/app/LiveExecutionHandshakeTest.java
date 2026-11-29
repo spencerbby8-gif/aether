@@ -215,21 +215,21 @@ public class LiveExecutionHandshakeTest {
         UiObject2 object = device.wait(Until.findObject(By.res(PKG + ":id/" + id)), 7000); assertNotNull(object); object.click();
     }
     private void assertVisible(String text) {
-        // device.findObject() internally calls waitForIdle() via getWindowRoots(),
+        // device.findObject() internally calls waitForIdle() via UiDevice.wait(),
         // which blocks ~10s on the streaming UI's 200ms tick. Bypass it by
-        // using UiAutomation.getFocusedWindowRoot() directly -- that path
-        // does NOT call waitForIdle(). Poll with short sleeps between attempts.
-        android.app.UiAutomation uiAutomation =
-                InstrumentationRegistry.getInstrumentation().getUiAutomation();
+        // using device.getWindowRoots() directly + findAccessibilityNodeInfos,
+        // which does NOT call waitForIdle(). Poll with short sleeps.
         boolean found = false;
         long deadline = System.currentTimeMillis() + 5000;
         while (!found && System.currentTimeMillis() < deadline) {
-            android.view.accessibility.AccessibilityNodeInfo root = uiAutomation.getFocusedWindowRoot();
-            if (root != null) {
+            java.util.List<android.view.accessibility.AccessibilityNodeInfo> roots =
+                    device.getWindowRoots();
+            for (android.view.accessibility.AccessibilityNodeInfo root : roots) {
                 java.util.List<android.view.accessibility.AccessibilityNodeInfo> nodes =
                         root.findAccessibilityNodeInfos(By.textContains(text));
-                found = nodes != null && !nodes.isEmpty();
+                if (nodes != null && !nodes.isEmpty()) { found = true; }
                 root.recycle();
+                if (found) break;
             }
             if (!found) {
                 try { Thread.sleep(150); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
