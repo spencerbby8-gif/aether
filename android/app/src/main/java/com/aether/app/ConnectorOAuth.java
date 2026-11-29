@@ -24,6 +24,20 @@ final class ConnectorOAuth {
     interface Status { void status(String message, boolean connected); }
     private static final String PREFS = "aether_connector_oauth_pending";
     private static final String CALLBACK = "aether://connector/callback";
+
+    /**
+     * True only when the URI is exactly this app's connector callback: scheme
+     * "aether", host "connector", path "/callback". The activity is exported and
+     * BROWSABLE, so any app that registers the same scheme could hand us a URI;
+     * a callback from anywhere else is refused before its state or code is
+     * looked at.
+     */
+    static boolean isConnectorCallback(android.net.Uri uri) {
+        return uri != null
+                && "aether".equals(uri.getScheme())
+                && "connector".equals(uri.getHost())
+                && "/callback".equals(uri.getPath());
+    }
     private static final SecureRandom RANDOM = new SecureRandom();
     private ConnectorOAuth() { }
 

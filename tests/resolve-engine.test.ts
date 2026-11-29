@@ -7,6 +7,7 @@ import {
   resetDiscoveryCache,
   resolveEngine,
 } from "@/server/engine/resolve";
+import { signBeacon } from "./helpers/beacon-sign";
 
 /**
  * Tests for resolve.ts — the faithful control layer (port of the verified
@@ -27,7 +28,7 @@ function beaconWith(liveUrl: string | null) {
   return {
     data: [
       {
-        query: { m: `AGENT LIVE LINK: ${liveUrl} (tools: web_search fetch_page crawl_site run_command)` },
+        query: { m: signBeacon(`AGENT LIVE LINK: ${liveUrl} (tools: web_search fetch_page crawl_site run_command)`) },
         created_at: new Date().toISOString(),
       },
     ],

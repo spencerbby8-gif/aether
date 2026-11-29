@@ -29,6 +29,10 @@ public final class AgentRun {
         /** True when this block has no steps at all (the reasoning block). */
         public final boolean synthetic;
         public boolean running;
+        /** Wall time a synthetic (reasoning) block took, from the engine's own
+            reasoning markers. 0 for step-bearing phases, which derive their
+            duration from their steps. */
+        public long reasoningMs;
 
         Phase(Kind kind, boolean synthetic) {
             this.kind = kind;
@@ -49,6 +53,7 @@ public final class AgentRun {
 
         /** Wall time this block spent, from the steps themselves. */
         public long durationMs() {
+            if (synthetic) return reasoningMs;
             long total = 0;
             for (AgentActivity.Step s : steps) total += s.durationMs;
             return total;
@@ -67,33 +72,66 @@ public final class AgentRun {
 
     /**
      * Consecutive same-kind steps become one phase, in the order they happened.
+     * Reasoning cycles are interleaved at their real position: a cycle that
+     * began after N steps sits after those steps' phase, so a turn that thinks,
+     * acts, then thinks again shows each "thought for Xs" block where it
+     * actually occurred -- not just the first one at the top.
      *
-     * @param steps        exactly what the engine reported, never padded
-     * @param reasoning    whether the turn reported reasoning, for the lead block
-     * @param turnRunning  whether the turn is still in progress
+     * @param steps      exactly what the engine reported, never padded
+     * @param cycles     every reasoning cycle, in event order (may be null/empty)
+     * @param now        current time on the turn-relative clock the cycles are
+     *                   stamped with, so an open cycle's live elapsed resolves
+     * @param turnRunning whether the turn is still in progress
      */
     public static List<Phase> of(List<AgentActivity.Step> steps,
-                                 boolean reasoning,
+                                 List<AgentActivity.ReasoningCycle> cycles,
+                                 long now,
                                  boolean turnRunning) {
         List<Phase> phases = new ArrayList<>();
-        if (reasoning) {
-            Phase lead = new Phase(Kind.REASONING, true);
-            // The reasoning block is "running" only while nothing has been done
-            // yet: once a tool starts, the honest active thing is that tool.
-            lead.running = turnRunning && (steps == null || steps.isEmpty());
-            phases.add(lead);
-        }
-        if (steps == null) return phases;
+        if (steps == null) steps = new ArrayList<>();
 
-        Phase current = null;
-        for (AgentActivity.Step step : steps) {
-            Kind kind = kindFor(step.tool);
-            if (current == null || current.kind != kind) {
-                current = new Phase(kind, false);
-                phases.add(current);
+        // Build an ordered stream of items: steps and reasoning cycles merged
+        // by position. A cycle at position P sits after the first P steps.
+        List<Object> items = new ArrayList<>();
+        int si = 0;
+        if (cycles != null) {
+            for (AgentActivity.ReasoningCycle c : cycles) {
+                while (si < steps.size() && si < c.position) {
+                    items.add(steps.get(si));
+                    si++;
+                }
+                items.add(c);
             }
-            current.steps.add(step);
-            if (!step.done) current.running = true;
+        }
+        while (si < steps.size()) {
+            items.add(steps.get(si));
+            si++;
+        }
+
+        // Group consecutive same-kind steps into one phase; a reasoning cycle
+        // is its own synthetic phase.
+        Phase current = null;
+        for (Object item : items) {
+            if (item instanceof AgentActivity.ReasoningCycle) {
+                AgentActivity.ReasoningCycle c = (AgentActivity.ReasoningCycle) item;
+                Phase rb = new Phase(Kind.REASONING, true);
+                rb.reasoningMs = c.elapsedMs(now);
+                // Only an open cycle is "running" (Thinking...); a closed one
+                // shows its final "thought for Xs". An open cycle is always the
+                // last item, because a tool or the answer would have closed it.
+                rb.running = turnRunning && c.endMs < 0;
+                phases.add(rb);
+                current = null;
+            } else {
+                AgentActivity.Step step = (AgentActivity.Step) item;
+                Kind kind = kindFor(step.tool);
+                if (current == null || current.kind != kind) {
+                    current = new Phase(kind, false);
+                    phases.add(current);
+                }
+                current.steps.add(step);
+                if (!step.done) current.running = true;
+            }
         }
         return phases;
     }

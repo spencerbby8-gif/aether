@@ -398,6 +398,10 @@ public class ChatActivity extends AppCompatActivity {
                 : "Research, create and take action");
         input.setHint(discussion ? "Ask anything, with the web when needed…" : "Message Aether…");
         refreshChip();
+        /* The runtime panel is Agent-mode only: re-render the live panel so the
+           gate hides it immediately when switching to Discussion (and restores
+           it on switch back, if a turn is running). */
+        if (liveBubble != null && liveBubble.activity != null) liveBubble.activity.render();
     }
 
     private void maybeShowDisclaimer() {
@@ -493,7 +497,7 @@ public class ChatActivity extends AppCompatActivity {
         java.util.Map<String, String> links = new java.util.HashMap<>();
         try {
             for (EngineCore.LiveLink l : EngineCore.liveLinks(
-                    cfg.beaconTopic, cfg.beaconSecret, 3 * 3600, 20_000)) {
+                    cfg.beaconTopic, cfg.signingSecret(), 3 * 3600, 20_000)) {
                 if (l.slot == null || cfg.bySlot(l.slot) == null) continue;
                 if (!links.containsKey(l.slot)) links.put(l.slot, l.url);
             }
@@ -1115,6 +1119,10 @@ public class ChatActivity extends AppCompatActivity {
         }
 
         boolean event(String raw) {
+            /* HARD GATE: the runtime timeline/thinking/tool-progress UI exists
+               only in Agent mode. In Discuss mode the panel never accumulates
+               state, so nothing can render or animate. */
+            if (discussionMode) return false;
             AgentActivity.Step wasOpen = model.open();
             if (!model.feed(raw)) return false;
             running = true;
@@ -1135,10 +1143,15 @@ public class ChatActivity extends AppCompatActivity {
             return true;
         }
 
-        void writing() { model.noteContent(); render(); }
+        void writing() {
+            if (discussionMode) return;
+            model.noteContent();
+            render();
+        }
 
         void finish() {
             model.finish();
+            if (discussionMode) return;
             running = false;
             expanded = false;
             detailIndex = -1;
@@ -1153,7 +1166,8 @@ public class ChatActivity extends AppCompatActivity {
         }
 
         private void render() {
-            if (!AetherPrefs.showActivity(ChatActivity.this)) {
+            /* HARD GATE: in Discuss mode the runtime panel is never shown. */
+            if (discussionMode || !AetherPrefs.showActivity(ChatActivity.this)) {
                 card.setVisibility(View.GONE);
                 list.setVisibility(View.GONE);
                 return;
@@ -1186,14 +1200,18 @@ public class ChatActivity extends AppCompatActivity {
         private void renderList() {
             list.removeAllViews();
             // Grouped, layered, and driven only by steps the engine reported.
-            java.util.List<AgentRun.Phase> phases = AgentRun.of(model.steps(), model.hasReasoning(), running);
+            java.util.List<AgentRun.Phase> phases = AgentRun.of(
+                    model.steps(), model.reasoningCycles(), model.now(), running);
             if (!phases.isEmpty()) {
                 AgentTimelineView timeline = new AgentTimelineView(ChatActivity.this,
-                        running && AetherPrefs.animations(ChatActivity.this),
+                        model, running && AetherPrefs.animations(ChatActivity.this),
                         url -> openSource(url));
                 timeline.bind(phases, running);
                 list.addView(timeline, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                /* Live elapsed numbers (reasoning + open step) tick from real
+                   wall time while the turn runs and the panel is on screen. */
+                if (running) timeline.startTick();
             }
             if (report != null && !report.isEmpty()) {
                 TextView heading = Ui.tv(ChatActivity.this, "TASK SUMMARY", 10, Ui.DIM);

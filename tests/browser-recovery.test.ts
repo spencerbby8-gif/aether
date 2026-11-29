@@ -38,11 +38,14 @@ function engineCell(): string {
 
 const HARNESS = String.raw`
 import ast, json, re, sys
+import urllib.request, urllib.parse
 
 funcs_src = open(sys.argv[1]).read()      # _B_CAPS, _fail_kind, _account_step
 cell_src = open(sys.argv[2]).read()       # the full engine cell
 
-ns = {'re': re}
+# The extracted slice defines classes against urllib.request at exec time, so
+# the namespace must carry it (the full cell imports it earlier).
+ns = {'re': re, 'urllib': urllib}
 exec(compile(funcs_src, 'recovery-funcs', 'exec'), ns)
 _fail_kind, _account_step, _B_CAPS = ns['_fail_kind'], ns['_account_step'], ns['_B_CAPS']
 
@@ -193,8 +196,13 @@ check('second failure of the same action gives up (bounded retry)',
 
 # ---- 4. the other safety rails are unchanged in the shipped cell -----------
 check('_MAX_CONSEC_FAIL is still 3', '_MAX_CONSEC_FAIL = 3' in cell_src)
-check('_MAX_SILENT_STEPS is still 12', '_MAX_SILENT_STEPS = 12' in cell_src)
-check('budget is still 24 calls / 2 fails', 'budget = Budget(max_calls=24, max_fails=2)' in cell_src)
+# Agent mode keeps the 12-silent-step rail; discussion mode is capped at 4.
+check('_MAX_SILENT_STEPS is 12 in agent mode',
+      '_MAX_SILENT_STEPS = (4 if discussion else 12)' in cell_src)
+# Agent mode keeps the 24-call / 2-fail budget; discussion mode is capped at
+# 6 calls. The Budget class default is unchanged.
+check('budget is 24 calls / 2 fails in agent mode',
+      'budget = Budget(max_calls=(6 if discussion else 24), max_fails=2)' in cell_src)
 check('CAPTCHA remains human-in-the-loop (never bypassed)',
       'I will not attempt to' in cell_src and 'BLOCKED for safety' in cell_src)
 
@@ -247,7 +255,7 @@ describe.skipIf(!PYTHON)("browser agent recovery (shipped engine code)", () => {
   it("the generic rail still exists and counts terminal failures only", () => {
     // structural anchors, kept adjacent to the behavioural proof above
     expect(cell).toContain("_MAX_CONSEC_FAIL = 3");
-    expect(cell).toContain("budget = Budget(max_calls=24, max_fails=2)");
+    expect(cell).toContain("budget = Budget(max_calls=(6 if discussion else 24), max_fails=2)");
     expect(cell).toContain("_brk[_step] = _brk.get(_step, 0) + 1");
   });
 });

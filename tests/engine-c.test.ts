@@ -9,6 +9,7 @@ import {
 import { credentialsFor, engineConfigured, kernelSlugFor } from "@/server/engine/kaggle";
 import { ENGINE_IDS } from "@/server/engine/contract";
 import { interpretBeacon } from "@/server/engine/beacon";
+import { signBeacon } from "./helpers/beacon-sign";
 
 const REAL_ENV = { ...process.env };
 
@@ -21,7 +22,7 @@ function beaconWith(liveUrl: string | null) {
   return {
     data: [
       {
-        query: { m: `AGENT LIVE LINK: ${liveUrl} (tools: web_search)` },
+        query: { m: signBeacon(`AGENT LIVE LINK: ${liveUrl} (tools: web_search)`) },
         created_at: new Date().toISOString(),
       },
     ],
@@ -232,7 +233,7 @@ describe("AUTO A→B→C failover on quota", () => {
 describe("beacon attribution for engine C", () => {
   it("attributes engine=c tagged announcements", () => {
     const signal = interpretBeacon([
-      { at: 1, text: `engine=c alive: ${LIVE_C} (idle 0 min)` },
+      { at: 1, text: signBeacon(`engine=c alive: ${LIVE_C} (idle 0 min)`) },
     ]);
     expect(signal.liveUrlC).toBe(LIVE_C);
     expect(signal.liveUrl).toBe(LIVE_C);
@@ -240,9 +241,9 @@ describe("beacon attribution for engine C", () => {
 
   it("keeps A, B, and C tunnels distinct", () => {
     const signal = interpretBeacon([
-      { at: 1, text: `engine=a alive: ${LIVE_A} (idle 0 min)` },
-      { at: 2, text: `engine=b alive: ${LIVE_B} (idle 0 min)` },
-      { at: 3, text: `engine=c alive: ${LIVE_C} (idle 0 min)` },
+      { at: 1, text: signBeacon(`engine=a alive: ${LIVE_A} (idle 0 min)`) },
+      { at: 2, text: signBeacon(`engine=b alive: ${LIVE_B} (idle 0 min)`) },
+      { at: 3, text: signBeacon(`engine=c alive: ${LIVE_C} (idle 0 min)`) },
     ]);
     expect(signal.liveUrlA).toBe(LIVE_A);
     expect(signal.liveUrlB).toBe(LIVE_B);

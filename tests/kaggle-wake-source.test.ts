@@ -32,6 +32,7 @@ const DUMMY = {
      the original, so the byte-count invariant still holds. */
   beaconToken: "11111111-2222-3333-4444-555555555555",
   beaconTopic: "c".repeat(ORIGINAL_VALUE_LENGTHS.beaconTopic),
+  beaconSecret: "s".repeat(16),
   slot: "a" as const,
 };
 
@@ -40,7 +41,7 @@ if (DUMMY.beaconToken.length !== ORIGINAL_VALUE_LENGTHS.beaconToken) {
   throw new Error("test fixture drift: dummy beaconToken length changed");
 }
 
-const PLACEHOLDERS = ["{{AETHER_OFF_KEY}}", "{{AETHER_BEACON_TOKEN}}", "{{AETHER_BEACON_TOPIC}}"];
+const PLACEHOLDERS = ["{{AETHER_OFF_KEY}}", "{{AETHER_BEACON_TOKEN}}", "{{AETHER_BEACON_TOPIC}}", "{{AETHER_BEACON_SECRET}}"];
 
 /**
  * The engine's Python, decoded from the shipped template. Jupyter allows
@@ -58,7 +59,7 @@ function enginePython(): string {
 
 describe("engine source — template integrity gate", () => {
   it("exposes the pinned SHA-256 of the stored template", () => {
-    expect(AETHER_NOTEBOOK_SHA256).toBe("045d972ca95997cad92f16b3904019786c68d86580a9f445d3534f8c39593a1c");
+    expect(AETHER_NOTEBOOK_SHA256).toBe("c585dc21884c590c73fb97d94d57c62d20409f07e19ff7860535d9ee4098f277");
   });
 
   it("the stored template decodes to the pinned bytes and is a valid notebook", () => {
@@ -176,14 +177,21 @@ describe("engine source — rendering", () => {
        circuit breakers count them, so CAPTCHA and other explicit
        user-action blockers no longer trip the generic consecutive-failure
        rail. Every rail stays bounded; see tests/browser-recovery.test.ts. */
-    expect(Buffer.byteLength(rendered, "utf8")).toBe(222665);
+    expect(Buffer.byteLength(rendered, "utf8")).toBe(248521);
     expect(() => JSON.parse(rendered)).not.toThrow();
   });
 
-  it("fails closed when a secret is not configured", () => {
+  it("fails closed when a required secret is not configured", () => {
     expect(() => renderAetherNotebook({ ...DUMMY, offKey: "" })).toThrow(/ENGINE_OFF_KEY/);
-    expect(() => renderAetherNotebook({ ...DUMMY, beaconToken: "" })).toThrow(/ENGINE_BEACON_TOKEN/);
     expect(() => renderAetherNotebook({ ...DUMMY, beaconTopic: "" })).toThrow(/ENGINE_BEACON_TOPIC/);
+    /* The webhook token and beacon secret are optional: the notebook guards
+       the webhook channel (skips it when blank) and falls back to the OFF key
+       for signing, so a deployment without them still boots a working engine. */
+    expect(() => renderAetherNotebook({ ...DUMMY, beaconToken: "" })).not.toThrow();
+    expect(() => renderAetherNotebook({ ...DUMMY, beaconSecret: "" })).not.toThrow();
+    expect(renderAetherNotebook({ ...DUMMY, beaconToken: "", beaconSecret: "" })).toContain(
+      "if not BEACON_SECRET: BEACON_SECRET = OFF_KEY",
+    );
   });
 
   it("getAetherNotebook reads the secrets from server env", () => {
@@ -434,6 +442,24 @@ describe("engine source — slot tagging on the beacon", () => {
     /* Both notify definitions (the original cell and the post-model
        redefinition) must tag, or half the announcements are unattributable. */
     expect(py.match(/m = 'engine=' \+ SLOT \+ ' ' \+ str\(m\)/g)).toHaveLength(2);
+  });
+
+  it("signs every beacon post with the effective secret (audit A2 parity)", () => {
+    /* The app and the server both verify announcements fail-closed against
+       the effective secret (beacon secret, or the OFF key when none is
+       configured), so every beacon post the notebook makes must carry
+       sig=<hmac-sha256>. Four post paths: cell 1's notify (webhook + ntfy),
+       cell 4's shadow notify (ntfy), cell 5's heartbeat _ntfy (both channels)
+       and cell 5's idle shutdown post. */
+    const py = enginePython();
+    expect(py).toContain("BEACON_SECRET = '{{AETHER_BEACON_SECRET}}'");
+    expect(py).toContain("if not BEACON_SECRET: BEACON_SECRET = OFF_KEY");
+    expect(py).toContain("sig = hmac.new(BEACON_SECRET.encode(), m.encode(), hashlib.sha256).hexdigest()");
+    expect(py.match(/' sig=' \+/g)).toHaveLength(4);
+    /* Each channel post is guarded against a blank address: an unset webhook
+       token must skip the webhook.site post rather than post to a dead URL. */
+    expect(py).toContain("if WH:");
+    expect(py).toContain("if TOPIC:");
   });
 
   it("renders the slot the caller asked for", () => {

@@ -128,6 +128,13 @@ public final class AuthActivity extends AppCompatActivity {
 
     private void handle(Intent intent) {
         if (intent.getData() == null) return;
+        /* The activity is exported and BROWSABLE: accept the redirect only from
+           the exact scheme/host/path this app registered, never from whatever
+           URI a caller happens to deliver. */
+        if (!SupabaseAuth.isAuthCallback(intent.getData())) {
+            status("This sign-in link did not come from Aether; it was ignored.");
+            return;
+        }
         busy = true; status("Completing secure sign-in…");
         auth.handleRedirect(intent.getData(), (ok, message) -> ui.post(() -> {
             busy = false; status(message); if (ok) finish();

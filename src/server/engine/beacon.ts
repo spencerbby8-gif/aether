@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { ENGINE_IDS, beaconBackupUrl, beaconSecret, beaconUrl, type EngineId } from "./contract";
+import { ENGINE_IDS, beaconBackupUrl, beaconSecret, beaconUrl, engineOffKey, type EngineId } from "./contract";
 
 /**
  * Beacon parsing — engines announce their rotating tunnel URLs by posting
@@ -69,13 +69,17 @@ function stripSig(text: string): string {
 }
 
 /**
- * Verify an announcement. With no BEACON_SECRET configured every announcement
- * is accepted (single-tenant / local development). With a secret configured,
- * an announcement must carry sig=<hmac-sha256(payload, secret)>.
+ * Verify an announcement. The effective secret is BEACON_SECRET when the
+ * deployment configured one, otherwise the engine OFF key -- the same rule the
+ * engine notebook and the Android client apply (the notebook signs with the
+ * beacon secret, falling back to OFF_KEY; the client verifies with
+ * beaconSecret || offKey). With neither configured there is nothing a
+ * signature could be checked against, so unsigned announcements are rejected
+ * rather than trusted: fail closed, matching the client.
  */
 export function verifyAnnouncement(text: string): boolean {
-  const secret = beaconSecret();
-  if (!secret) return true;
+  const secret = beaconSecret() ?? engineOffKey();
+  if (!secret) return false;
   const match = SIG_RE.exec(text);
   if (!match) return false;
   const expected = crypto.createHmac("sha256", secret).update(stripSig(text)).digest("hex");

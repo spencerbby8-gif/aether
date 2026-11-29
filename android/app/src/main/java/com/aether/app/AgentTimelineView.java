@@ -51,14 +51,25 @@ final class AgentTimelineView extends LinearLayout {
     private final boolean animate;
     private final SourceOpener opener;
     private final LinearLayout body;
+    /** The real event source. The live tick reads it so every elapsed number
+        shown while a step or the reasoning phase is open is real wall time. */
+    private final AgentActivity model;
     private int openIndex = -1;
     /** Set once the person expands or collapses a row themselves; until then the
         executing step opens on its own, which is the point of the panel. */
     private boolean userToggled;
 
-    AgentTimelineView(Context context, boolean animate, SourceOpener opener) {
+    /** Live-elapsed text views, tagged so the tick updates them in place
+        without rebuilding the list every moment. */
+    private static final String TAG_REASON_ELAPSED = "reason_elapsed";
+    private static final String TAG_STEP_ELAPSED = "step_elapsed";
+    private boolean ticking;
+    private final Runnable tick = this::tickNow;
+
+    AgentTimelineView(Context context, AgentActivity model, boolean animate, SourceOpener opener) {
         super(context);
         this.context = context;
+        this.model = model;
         this.animate = animate;
         this.opener = opener;
         setOrientation(VERTICAL);
@@ -72,6 +83,11 @@ final class AgentTimelineView extends LinearLayout {
         body.setOrientation(VERTICAL);
         addView(body, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        stopTick();
+        super.onDetachedFromWindow();
     }
 
     /** Rebuilds the whole run. Cheap enough for event-rate updates (one per step). */
@@ -109,10 +125,34 @@ final class AgentTimelineView extends LinearLayout {
 
         block.addView(header(phase));
         if (phase.synthetic) {
-            TextView note = Ui.tv(context, "Reasoning happens before any tool runs. Private thoughts are never shown.",
-                    11, Ui.DIM);
-            note.setPadding(Ui.dp(context, 34), Ui.dp(context, 4), 0, Ui.dp(context, 2));
-            block.addView(note);
+            /* The reasoning block is either actively thinking (live elapsed,
+               updated by the tick from the engine's real reasoning clock) or
+               finished ("thought for Xs" from the real duration). The model's
+               private reasoning text is never shown either way. */
+            if (phase.running) {
+                LinearLayout live = new LinearLayout(context);
+                live.setOrientation(HORIZONTAL);
+                live.setGravity(Gravity.CENTER_VERTICAL);
+                TextView thinking = Ui.tv(context, "Thinking", 11, Ui.ACCENT);
+                thinking.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                live.addView(thinking);
+                TextView elapsed = Ui.meta(context, "");
+                elapsed.setTag(TAG_REASON_ELAPSED);
+                elapsed.setPadding(Ui.dp(context, 6), 0, 0, 0);
+                live.addView(elapsed);
+                live.setPadding(Ui.dp(context, 34), Ui.dp(context, 4), 0, Ui.dp(context, 2));
+                block.addView(live);
+            } else if (phase.reasoningMs > 0) {
+                TextView thought = Ui.tv(context, "Thought for " + formatDuration(phase.reasoningMs),
+                        11, Ui.DIM);
+                thought.setPadding(Ui.dp(context, 34), Ui.dp(context, 4), 0, Ui.dp(context, 2));
+                block.addView(thought);
+            } else {
+                TextView note = Ui.tv(context, "Reasoning happens before any tool runs. Private thoughts are never shown.",
+                        11, Ui.DIM);
+                note.setPadding(Ui.dp(context, 34), Ui.dp(context, 4), 0, Ui.dp(context, 2));
+                block.addView(note);
+            }
         } else {
             for (int i = 0; i < phase.steps.size(); i++) {
                 AgentActivity.Step step = phase.steps.get(i);
@@ -218,6 +258,13 @@ final class AgentTimelineView extends LinearLayout {
         if (step.done && step.durationMs > 0) {
             top.addView(Ui.meta(context, step.durationMs < 1000
                     ? step.durationMs + "ms" : (step.durationMs / 1000) + "s"));
+        } else if (!step.done) {
+            /* The open step shows its live elapsed time, updated in place by
+               the tick from the step's real start time -- so "running" reads
+               as running without any fake motion. */
+            TextView live = Ui.meta(context, "");
+            live.setTag(TAG_STEP_ELAPSED);
+            top.addView(live);
         }
         if (hasDetails) {
             TextView chevron = Ui.meta(context, expanded ? "\u2303" : "\u2304");
@@ -309,6 +356,49 @@ final class AgentTimelineView extends LinearLayout {
             body.addView(phaseBlock(phase, phases.size(), p, stepIndex));
             stepIndex += phase.total();
         }
+    }
+
+    /**
+     * Start the live elapsed tick. Called while a turn is running and the
+     * panel is on screen; it only rewrites the elapsed-time text of the open
+     * reasoning phase and the open step, so the structure never rebuilds and
+     * nothing animates that is not backed by real elapsed time.
+     */
+    void startTick() {
+        if (ticking || model == null) return;
+        ticking = true;
+        tickNow();
+        postDelayed(tick, 200);
+    }
+
+    void stopTick() {
+        ticking = false;
+        removeCallbacks(tick);
+    }
+
+    private void tickNow() {
+        if (!ticking || model == null) return;
+        for (int i = 0; i < getChildCount(); i++) {
+            View child = getChildAt(i);
+            if (child == null) continue;
+            TextView reason = child.findViewWithTag(TAG_REASON_ELAPSED);
+            if (reason != null) {
+                reason.setText(formatDuration(model.reasoningElapsedMs()));
+            }
+            TextView step = child.findViewWithTag(TAG_STEP_ELAPSED);
+            if (step != null) {
+                AgentActivity.Step open = model.open();
+                step.setText(open != null
+                        ? formatDuration(Math.max(0, model.elapsedMs() - open.startMs)) : "");
+            }
+        }
+        if (ticking) postDelayed(tick, 200);
+    }
+
+    private static String formatDuration(long ms) {
+        if (ms < 1000) return ms + "ms";
+        if (ms / 1000f < 10f) return String.format(Locale.US, "%.1fs", ms / 1000f);
+        return (ms / 1000) + "s";
     }
 
     static String iconFor(String tool) {

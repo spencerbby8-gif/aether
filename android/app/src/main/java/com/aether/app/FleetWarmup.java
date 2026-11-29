@@ -53,12 +53,12 @@ public final class FleetWarmup {
         try {
             String live = WarmupCoordinator.prepare(engine.slot, new WarmupCoordinator.Backend() {
                 @Override public String live(String slot) throws Exception {
-                    return EngineCore.currentLinkFor(cfg.beaconTopic, cfg.beaconSecret,
+                    return EngineCore.currentLinkFor(cfg.beaconTopic, cfg.signingSecret(),
                             slot, 20 * 60, 8_000);
                 }
                 @Override public void wake(String slot) throws Exception {
                     EngineCore.releasePrevious(engine, cfg.offKey, cfg.beaconTopic,
-                            cfg.beaconSecret, 3600, 8_000);
+                            cfg.signingSecret(), 3600, 8_000);
                     EngineCore.kernelPush(engine, Credentials.renderNotebook(notebook, cfg, slot),
                             EngineCore.KERNEL_TITLE, true, 120_000);
                 }

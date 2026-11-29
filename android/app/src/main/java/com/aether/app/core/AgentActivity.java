@@ -104,6 +104,32 @@ public final class AgentActivity {
     private long lastBeatAt;
     /** True while the engine reports the model is actually reasoning. */
     private boolean reasoning;
+
+    /**
+     * One reasoning cycle: opened by a reasoning marker, closed by the first
+     * tool, the answer starting, or the turn ending. A turn can have several
+     * (the model thinks, acts, thinks again), and each is timed independently
+     * so the timeline can show every "thought for Xs" block where it actually
+     * happened -- not just the first one at the top.
+     *
+     * `position` is how many steps existed when the cycle began, so
+     * AgentRun can interleave each block at its real place in the event
+     * stream. Times are on the turn-relative clock (now() scale), where 0 is
+     * a legitimate value -- hence endMs = -1 means "still open", never 0.
+     */
+    public static final class ReasoningCycle {
+        public final long startMs;
+        public long endMs;          // -1 while open
+        public final int position;
+        ReasoningCycle(long startMs, int position) {
+            this.startMs = startMs; this.endMs = -1; this.position = position;
+        }
+        long elapsedMs(long now) {
+            long end = endMs >= 0 ? endMs : now;
+            return Math.max(0, end - startMs);
+        }
+    }
+    private final List<ReasoningCycle> cycles = new ArrayList<>();
     private boolean writing;
     private boolean finished;
 
@@ -159,8 +185,19 @@ public final class AgentActivity {
         if (line.contains("agent step")) { iteration++; return true; }
 
         /* The engine's reasoning marker. It proves the model is thinking; the
-           reasoning text never arrives, so there is nothing here to leak. */
-        if (line.contains("\ud83e\udde0")) { reasoning = true; return true; }
+           reasoning text never arrives, so there is nothing here to leak. A
+           marker opens a reasoning cycle; if the previous cycle already closed
+           (a tool or the answer took over) this starts a fresh one, so each
+           "thought for Xs" block is timed and placed on its own. */
+        if (line.contains("\ud83e\udde0")) {
+            reasoning = true;
+            ReasoningCycle cur = cycles.isEmpty() ? null : cycles.get(cycles.size() - 1);
+            if (cur == null || cur.endMs >= 0) {
+                cycles.add(new ReasoningCycle(now(), steps.size()));
+            }
+            // else: a repeat marker for the still-open cycle -- keep its start.
+            return true;
+        }
 
         /* Tool finished: "↳ name returned N chars". */
         if (line.startsWith("\u21b3") || line.contains(" returned ")) {
@@ -189,6 +226,10 @@ public final class AgentActivity {
                     detailFor(name, args), sourceFor(name, args), now());
             steps.add(s);
             if (s.source != null) sources.add(s.source);
+            /* The first real tool ends the reasoning phase: from here the
+               honest active thing is the tool, and the reasoning clock closes
+               on the real boundary. */
+            closeReasoning();
             return true;
         }
 
@@ -199,7 +240,7 @@ public final class AgentActivity {
     /** The answer started arriving; the activity becomes "Writing". */
     public void noteContent() {
         writing = true;
-        reasoning = false;
+        closeReasoning();
         Step open = open();
         if (open != null) {          // a tool that never reported back
             open.done = true;
@@ -210,12 +251,48 @@ public final class AgentActivity {
     /** The turn ended. Close anything still open so nothing looks stuck. */
     public void finish() {
         finished = true;
+        closeReasoning();
         Step open = open();
         if (open != null) {
             open.done = true;
             open.durationMs = now() - open.startMs;
         }
     }
+
+    /**
+     * Close the reasoning clock on the real boundary that ends it: the first
+     * tool starting, the answer starting to arrive, or the turn ending. The
+     * clock is only ever stopped by something that genuinely happened. The
+     * `reasoning` flag itself stays true once the turn reported reasoning --
+     * it is what licenses the lead block and "thought for Xs" -- so only the
+     * active/clock state closes here.
+     */
+    private void closeReasoning() {
+        if (!reasoning || cycles.isEmpty()) return;
+        ReasoningCycle cur = cycles.get(cycles.size() - 1);
+        if (cur.endMs < 0) cur.endMs = now();
+    }
+
+    /** True while the engine's reasoning marker is active and nothing has
+        superseded it (no tool started, no answer content yet) -- i.e. the
+        reasoning clock is still open. */
+    public boolean reasoningActive() {
+        return reasoning && !cycles.isEmpty() && cycles.get(cycles.size() - 1).endMs < 0;
+    }
+
+    /**
+     * Wall time the reasoning phase took, in ms. 0 when the turn never
+     * reported reasoning. While the phase is still open this is the live
+     * elapsed time, so a ticking "thought for Xs" is always real.
+     */
+    public long reasoningElapsedMs() {
+        if (cycles.isEmpty()) return 0;
+        return cycles.get(cycles.size() - 1).elapsedMs(now());
+    }
+
+    /** Every reasoning cycle, in the order it happened, for the timeline to
+        interleave. The last element is the current (or most recent) cycle. */
+    public List<ReasoningCycle> reasoningCycles() { return cycles; }
 
     public boolean isFinished() { return finished; }
 
@@ -262,7 +339,15 @@ public final class AgentActivity {
 
     // ------------------------------------------------------------- internals
 
-    private long now() { return System.currentTimeMillis() - t0; }
+    /** Wall time since this turn started, in ms, on the turn-relative clock
+        the reasoning cycles are stamped with. Public so the timeline can
+        resolve an open cycle's live elapsed on the same scale. */
+    public long now() { return System.currentTimeMillis() - t0; }
+
+    /** Wall time since this turn started, in ms. The live tick reads this so
+        every elapsed number shown while a step or the reasoning phase is open
+        is real time, not a made-up animation. */
+    public long elapsedMs() { return now(); }
 
     private Step latest(String name) {
         for (int i = steps.size() - 1; i >= 0; i--) {

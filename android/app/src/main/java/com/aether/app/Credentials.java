@@ -38,6 +38,12 @@ public final class Credentials {
         public final String offKey;
         public final String beaconTopic;
         public final String beaconSecret;
+        /**
+         * The webhook.site token the notebook's dual-channel beacon posts to.
+         * Absent in credential builds that use the ntfy channel only; the
+         * template skips the webhook half when this is blank.
+         */
+        public final String beaconToken;
         /** Optional ntfy topic the app reports its own readings to. */
         public final String telemetryTopic;
         public final List<EngineCore.Engine> engines = new ArrayList<>();
@@ -47,6 +53,7 @@ public final class Credentials {
             this.offKey       = o.getString("offKey");
             this.beaconTopic  = o.getString("beaconTopic");
             this.beaconSecret = o.optString("beaconSecret", "");
+            this.beaconToken  = o.optString("beaconToken", "");
             this.telemetryTopic = o.optString("telemetryTopic", "");
             for (String slot : new String[]{"a", "b", "c", "d"}) {
                 JSONObject e = o.optJSONObject("engine" + slot.toUpperCase());
@@ -61,6 +68,21 @@ public final class Credentials {
         public EngineCore.Engine bySlot(String slot) {
             for (EngineCore.Engine e : engines) if (e.slot.equals(slot)) return e;
             return null;
+        }
+
+        /**
+         * The secret announcements are HMAC-signed with, and the only secret
+         * {@link EngineCore#verify} will accept a signature against.
+         *
+         * A dedicated beacon secret wins when one is configured. When it is not
+         * (a credential build that ships no beaconSecret), the engine signs with
+         * the OFF key instead -- the same value already in the notebook, so the
+         * channel stays authenticated without inventing or rotating anything.
+         * Either way the channel is fail-closed: an announcement with no valid
+         * signature is rejected, never trusted.
+         */
+        public String signingSecret() {
+            return beaconSecret.isEmpty() ? offKey : beaconSecret;
         }
     }
 
@@ -83,11 +105,27 @@ public final class Credentials {
      * src/server/engine/aether-engine-source.ts, including the fail-closed
      * behaviour: an unresolved placeholder would boot an engine that cannot
      * authenticate its own /off route.
+     *
+     * Strict validation, in order:
+     *   - offKey and beaconTopic are required. A blank offKey boots an engine
+     *     whose /off route cannot authenticate; a blank beaconTopic makes the
+     *     engine undiscoverable to this app. Both refuse to render.
+     *   - {{AETHER_BEACON_TOKEN}} is the webhook.site token, NOT the ntfy
+     *     topic. Substituting the topic there pointed every webhook beacon at
+     *     a dead address; the correct value is cfg.beaconToken, and a blank
+     *     token is legal because the template then skips the webhook channel.
+     *   - Any placeholder left unresolved refuses the render outright.
      */
     public static String renderNotebook(String template, Config cfg, String slot) throws Exception {
+        if (cfg.offKey == null || cfg.offKey.trim().isEmpty()) {
+            throw new Exception("Refusing to render: the engine OFF key is not configured.");
+        }
+        if (cfg.beaconTopic == null || cfg.beaconTopic.trim().isEmpty()) {
+            throw new Exception("Refusing to render: the beacon topic is not configured.");
+        }
         String out = template
                 .replace("{{AETHER_OFF_KEY}}", cfg.offKey)
-                .replace("{{AETHER_BEACON_TOKEN}}", cfg.beaconTopic)
+                .replace("{{AETHER_BEACON_TOKEN}}", cfg.beaconToken == null ? "" : cfg.beaconToken)
                 .replace("{{AETHER_BEACON_TOPIC}}", cfg.beaconTopic)
                 .replace("{{AETHER_SLOT}}", slot);
         if (out.contains("{{AETHER_")) {

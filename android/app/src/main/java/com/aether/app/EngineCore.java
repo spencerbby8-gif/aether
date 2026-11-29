@@ -307,9 +307,16 @@ public final class EngineCore {
         }
     }
 
-    /** Verify an announcement. With no secret configured, everything is accepted. */
+    /**
+     * Verify an announcement. FAIL-CLOSED: with no secret there is nothing a
+     * signature could be checked against, so an unsigned announcement is
+     * rejected rather than trusted. Callers pass the effective signing secret
+     * (see Credentials.Config.signingSecret -- beaconSecret, or the OFF key
+     * when no beacon secret is configured), which the engine signs with
+     * identically, so the channel stays authenticated either way.
+     */
     public static boolean verify(String text, String secret) {
-        if (secret == null || secret.isEmpty()) return true;
+        if (secret == null || secret.isEmpty()) return false;
         Matcher m = SIG_RE.matcher(text);
         if (!m.find()) return false;
         String provided = m.group(1).toLowerCase();

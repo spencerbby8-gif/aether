@@ -55,7 +55,7 @@ try {
 }
 
 /* --- 3. placeholders present ------------------------------------------- */
-const PLACEHOLDERS = ["{{AETHER_OFF_KEY}}", "{{AETHER_BEACON_TOKEN}}", "{{AETHER_BEACON_TOPIC}}", "{{AETHER_SLOT}}"];
+const PLACEHOLDERS = ["{{AETHER_OFF_KEY}}", "{{AETHER_BEACON_TOKEN}}", "{{AETHER_BEACON_TOPIC}}", "{{AETHER_BEACON_SECRET}}", "{{AETHER_SLOT}}"];
 for (const p of PLACEHOLDERS) {
   if (!decoded.includes(p)) fail(`template is missing placeholder ${p}.`);
 }
@@ -78,6 +78,7 @@ console.log("Leaked secrets         : none");
 const rendered = decoded
   .split("{{AETHER_OFF_KEY}}").join("k".repeat(16))
   .split("{{AETHER_BEACON_TOKEN}}").join("11111111-2222-3333-4444-555555555555")
+  .split("{{AETHER_BEACON_SECRET}}").join("s".repeat(16))
   .split("{{AETHER_SLOT}}").join("a")
   .split("{{AETHER_SLOT}}").join("a")
   .split("{{AETHER_BEACON_TOPIC}}").join("c".repeat(17));
@@ -98,6 +99,19 @@ const py = cells
   .map((c) => (Array.isArray(c.source) ? c.source.join("") : String(c.source ?? "")))
   .join("\n");
 if (py.includes("Access-Control-Allow-Origin")) fail("engine still sends a CORS Access-Control-Allow-Origin header.");
+
+/*
+ * Beacon announcements must be HMAC-signed (audit A2 parity): the app and the
+ * server both verify announcements fail-closed against the effective secret
+ * (beacon secret, or the OFF key when none is configured), so every beacon
+ * post the notebook makes must carry sig=<hmac-sha256>. There are four post
+ * paths -- cell 1's notify (webhook + ntfy), cell 4's shadow notify (ntfy),
+ * cell 5's heartbeat _ntfy (both channels) and cell 5's idle shutdown post.
+ */
+if (!py.includes("BEACON_SECRET = '")) fail("engine does not define BEACON_SECRET for signed announcements.");
+if (!py.includes("if not BEACON_SECRET: BEACON_SECRET = OFF_KEY")) fail("engine does not fall back to the OFF key for signing.");
+const sigCount = (py.match(/' sig=' \+/g) ?? []).length;
+if (sigCount !== 4) fail(`engine signs every beacon post: expected 4 signed post paths, found ${sigCount}.`);
 /*
  * Exactly ONE authoritative gate. It used to be two, because a dead duplicate
  * check sat inside the /off branch; that was removed, so ">= 2" is no longer

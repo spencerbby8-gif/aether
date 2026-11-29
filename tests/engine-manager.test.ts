@@ -5,6 +5,7 @@ import {
   idleMinutes,
   ENGINE_SELF_IDLE_MINUTES,
 } from "@/server/engine/contract";
+import { signBeacon } from "./helpers/beacon-sign";
 
 const BEACON = "https://beacon.test/token";
 const BEACON_BACKUP = "https://ntfy.test/topic/json?poll=1";
@@ -43,13 +44,13 @@ function scriptedFetch(routes: {
         ? [
             {
               url: `https://beacon.test/x?m=${encodeURIComponent(
-                `${tag ? `engine=${tag} ` : ""}alive: ${beacon.liveUrl} (idle 0 min)`,
+                signBeacon(`${tag ? `engine=${tag} ` : ""}alive: ${beacon.liveUrl} (idle 0 min)`),
               )}`,
               created_at: new Date().toISOString(),
             },
           ]
         : beacon?.off
-          ? [{ url: "https://beacon.test/x?m=ENGINE+OFF+via+UI", created_at: new Date().toISOString() }]
+          ? [{ url: `https://beacon.test/x?m=${encodeURIComponent(signBeacon("ENGINE OFF via UI"))}`, created_at: new Date().toISOString() }]
           : [];
       return Response.json({ data });
     }
@@ -125,7 +126,7 @@ describe("EngineManager — resolution", () => {
       const url = String(input);
       if (url.startsWith(BEACON)) {
         return Response.json({
-          data: [{ url: `https://beacon.test/x?m=${encodeURIComponent(`alive: ${TUNNEL_A} (idle 0 min)`)}`, created_at: new Date().toISOString() }],
+          data: [{ url: `https://beacon.test/x?m=${encodeURIComponent(signBeacon(`alive: ${TUNNEL_A} (idle 0 min)`))}`, created_at: new Date().toISOString() }],
         });
       }
       if (url.endsWith("/api/ps")) return new Response('{"models":[]}', { status: 200 });

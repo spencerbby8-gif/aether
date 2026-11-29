@@ -40,6 +40,13 @@ public final class ConnectorAuthActivity extends AppCompatActivity {
 
     private void handle(Intent intent) {
         if (intent.getData() == null) { status.setText("No OAuth callback was supplied."); return; }
+        /* Exported and BROWSABLE: accept the callback only from the exact
+           scheme/host/path this app registered, before its state or code is
+           looked at. */
+        if (!ConnectorOAuth.isConnectorCallback(intent.getData())) {
+            status.setText("This connector link did not come from Aether; it was ignored.");
+            return;
+        }
         ConnectorOAuth.handleCallback(this, intent.getData(), (message, connected) -> runOnUiThread(() -> {
             status.setText(message);
             status.setTextColor(getColor(connected ? Ui.PRIMARY : Ui.ERROR));

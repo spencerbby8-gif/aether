@@ -42,13 +42,24 @@ public final class TaskTimelineGroupingProof {
                 "\u21b3 fetch_page returned 12045 chars",
                 "\ud83d\udee0\ufe0f run_command({\"command\": \"pwd\"})",
                 "\u21b3 run_command returned 24 chars");
-        // Grouping shape first, with the reasoning lead excluded so the phase
-        // indexes below are about the tools alone.
-        List<AgentRun.Phase> phases = AgentRun.of(model.steps(), false, false);
+        // Grouping shape first, with no reasoning so the phase indexes below
+        // are about the tools alone.
+        List<AgentRun.Phase> phases = AgentRun.of(model.steps(), model.reasoningCycles(), model.now(), false);
         check("three reported steps produce three timeline rows", model.steps().size() == 3, model.steps().size());
-        List<AgentRun.Phase> withLeadFromRealEvents = AgentRun.of(model.steps(), model.hasReasoning(), false);
+        // The same real event stream WITH the engine's reasoning marker: the
+        // lead block must appear, sourced from a real reasoning cycle.
+        AgentActivity modelReasoned = run(
+                "\uD83E\uDDE0",
+                "\u2699\uFE0F agent step 1...",
+                "\uD83D\uDEE0\uFE0F web_search({\"query\": \"Nigeria top news headline today\"})",
+                "\u21B3 web_search returned 1204 chars",
+                "\uD83D\uDEE0\uFE0F fetch_page({\"url\": \"https://www.premiumtimesng.com/\"})",
+                "\u21B3 fetch_page returned 12045 chars",
+                "\uD83D\uDEE0\uFE0F run_command({\"command\": \"pwd\"})",
+                "\u21B3 run_command returned 24 chars");
+        List<AgentRun.Phase> withLeadFromRealEvents = AgentRun.of(modelReasoned.steps(), modelReasoned.reasoningCycles(), modelReasoned.now(), false);
         check("the real event stream adds a reasoning lead block",
-                model.hasReasoning() && withLeadFromRealEvents.size() == 3
+                modelReasoned.hasReasoning() && withLeadFromRealEvents.size() == 3
                         && withLeadFromRealEvents.get(0).kind == AgentRun.Kind.REASONING
                         && withLeadFromRealEvents.get(0).synthetic,
                 withLeadFromRealEvents.get(0).kind + " lead, " + withLeadFromRealEvents.size() + " phases");
@@ -71,7 +82,7 @@ public final class TaskTimelineGroupingProof {
                 "\ud83d\udee0\ufe0f web_search({\"query\": \"a\"})", "\u21b3 web_search returned 10 chars",
                 "\ud83d\udee0\ufe0f run_command({\"command\": \"ls\"})", "\u21b3 run_command returned 10 chars",
                 "\ud83d\udee0\ufe0f web_search({\"query\": \"b\"})", "\u21b3 web_search returned 10 chars");
-        List<AgentRun.Phase> zigzag = AgentRun.of(backAndForth.steps(), false, false);
+        List<AgentRun.Phase> zigzag = AgentRun.of(backAndForth.steps(), backAndForth.reasoningCycles(), backAndForth.now(), false);
         check("grouping follows chronology, not category", zigzag.size() == 3, zigzag.size() + " phases");
         check("order is GATHER, EXECUTE, GATHER",
                 zigzag.get(0).kind == AgentRun.Kind.GATHER && zigzag.get(1).kind == AgentRun.Kind.EXECUTE
@@ -79,16 +90,18 @@ public final class TaskTimelineGroupingProof {
                 zigzag.get(0).kind + ", " + zigzag.get(1).kind + ", " + zigzag.get(2).kind);
 
         // ---- 3. nothing is invented -----------------------------------------
+        AgentActivity empty = new AgentActivity();
         check("no steps and no reasoning yields no phases",
-                AgentRun.of(new AgentActivity().steps(), false, true).isEmpty(), "empty run");
-        List<AgentRun.Phase> reasoningOnly = AgentRun.of(new AgentActivity().steps(), true, true);
+                AgentRun.of(empty.steps(), empty.reasoningCycles(), empty.now(), true).isEmpty(), "empty run");
+        empty.feed("\uD83E\uDDE0");   // one reasoning cycle, no tools
+        List<AgentRun.Phase> reasoningOnly = AgentRun.of(empty.steps(), empty.reasoningCycles(), empty.now(), true);
         check("reasoning alone shows exactly one lead block", reasoningOnly.size() == 1, reasoningOnly.size());
         check("the reasoning block is marked synthetic, so it never claims steps",
                 reasoningOnly.get(0).synthetic && reasoningOnly.get(0).total() == 0, "synthetic");
 
         AgentActivity unknown = new AgentActivity();
         unknown.feed("\ud83d\udee0\ufe0f some_new_tool({\"x\": 1})");
-        List<AgentRun.Phase> other = AgentRun.of(unknown.steps(), false, false);
+        List<AgentRun.Phase> other = AgentRun.of(unknown.steps(), unknown.reasoningCycles(), unknown.now(), false);
         check("an unrecognised tool is still shown", other.size() == 1 && other.get(0).total() == 1, other.size());
         check("an unrecognised tool is not guessed into a category",
                 other.get(0).kind == AgentRun.Kind.OTHER && "Working".equals(other.get(0).title()),
@@ -96,7 +109,7 @@ public final class TaskTimelineGroupingProof {
 
         // a tool that never reports back must not be counted as done
         AgentActivity stuck = run("\ud83d\udee0\ufe0f run_command({\"command\": \"sleep 60\"})");
-        List<AgentRun.Phase> stuckPhases = AgentRun.of(stuck.steps(), false, true);
+        List<AgentRun.Phase> stuckPhases = AgentRun.of(stuck.steps(), stuck.reasoningCycles(), stuck.now(), true);
         check("an unfinished step keeps its phase live", stuckPhases.get(0).running, "running");
         check("an unfinished step is not counted as complete", stuckPhases.get(0).done() == 0,
                 stuckPhases.get(0).done() + " done");
@@ -108,10 +121,34 @@ public final class TaskTimelineGroupingProof {
         // ---- 4. the reasoning block stops being the active one --------------
         AgentActivity thinking = run("\ud83e\udde0 reasoning about the task",
                 "\ud83d\udee0\ufe0f web_search({\"query\": \"x\"})");
-        List<AgentRun.Phase> withLead = AgentRun.of(thinking.steps(), thinking.hasReasoning(), true);
+        List<AgentRun.Phase> withLead = AgentRun.of(thinking.steps(), thinking.reasoningCycles(), thinking.now(), true);
         check("reasoning leads the run", withLead.get(0).kind == AgentRun.Kind.REASONING, withLead.get(0).kind);
         check("once a tool runs, the reasoning block is no longer active",
                 !withLead.get(0).running, "reasoning running=" + withLead.get(0).running);
+        /* The stamping invariant: the lead block carries exactly the activity's
+           real reasoning elapsed time, measured across a genuine wall-clock
+           gap between the marker and the tool start. */
+        AgentActivity timed = run("\ud83e\udde0");
+        long t0 = System.currentTimeMillis();
+        try { Thread.sleep(12); } catch (InterruptedException ignored) { }
+        timed.feed("\ud83d\udee0\ufe0f web_search({\"query\": \"x\"})");
+        long measured = System.currentTimeMillis() - t0;
+        List<AgentRun.Phase> timedLead = AgentRun.of(timed.steps(), timed.reasoningCycles(),
+                timed.now(), false);
+        check("the reasoning block carries the real reasoning duration",
+                timed.reasoningElapsedMs() >= measured
+                        && timedLead.get(0).reasoningMs == timed.reasoningElapsedMs()
+                        && timedLead.get(0).durationMs() == timed.reasoningElapsedMs(),
+                "reasoningMs=" + timedLead.get(0).reasoningMs);
+
+        // while the reasoning clock is genuinely open (marker, no tool yet),
+        // the lead block is the active one
+        AgentActivity midThink = run("\ud83e\udde0 reasoning about the task");
+        List<AgentRun.Phase> active = AgentRun.of(midThink.steps(), midThink.reasoningCycles(),
+                midThink.now(), true);
+        check("an open reasoning clock makes the lead block the active one",
+                active.get(0).running && midThink.reasoningActive(),
+                "running=" + active.get(0).running);
         check("the tool phase is the active one", withLead.get(1).running, "tool running=" + withLead.get(1).running);
 
         check("open steps are counted across phases", AgentRun.openSteps(withLead) == 1, AgentRun.openSteps(withLead));

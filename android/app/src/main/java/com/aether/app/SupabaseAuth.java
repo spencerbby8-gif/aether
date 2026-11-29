@@ -22,6 +22,19 @@ public final class SupabaseAuth {
     public static final String PROJECT_URL = "https://jvuqxazndloiekikzrnb.supabase.co";
     public static final String PUBLISHABLE_KEY = "sb_publishable_cusqr6nSrtwed1VQTJTG_Q_BlVvrdFp";
     public static final String REDIRECT = "aether://auth/callback";
+
+    /**
+     * True only when the URI is exactly this app's auth callback: scheme
+     * "aether", host "auth", path "/callback". The activity is exported and
+     * BROWSABLE, so a redirect from any other scheme/host is refused before
+     * its code is exchanged.
+     */
+    public static boolean isAuthCallback(android.net.Uri uri) {
+        return uri != null
+                && "aether".equals(uri.getScheme())
+                && "auth".equals(uri.getHost())
+                && "/callback".equals(uri.getPath());
+    }
     /**
      * Public identifier of the Google *web* client. Not a secret: it only names
      * the client whose secret the Edge Function holds. Required so the server

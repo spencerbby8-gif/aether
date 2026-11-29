@@ -6,7 +6,7 @@ task-state continuity across engines, a real TaskGraph tool executor, and a
 Next.js control server.
 
 ## Repository map
-- `android/` — the Android app (Java). Latest signed release: **`apk/aether-2.6.0-release.apk`** (versionCode 45).
+- `android/` — the Android app (Java). Latest signed release: **`apk/aether-3.1.0-release.apk`** (versionCode 49).
 - `src/` — Next.js server + UI: engine manager/routing (`src/server/engine/`), API routes (`src/app/api/`), chat components.
 - `scripts/` — engine wake/profile/bench tooling (`scripts/perf/`), live proof harnesses (`scripts/proofs/`), APK build (`scripts/build-apk.sh`).
 - `tests/` — vitest suite (374 tests) + JVM suite; `node scripts/verify-engine-source.mjs` gates the kernel template.
@@ -58,7 +58,7 @@ server-side key vault. Saving a key does not mean the provider is verified;
 only a successful provider response sets that state. The Settings data/privacy
 section also explains local chat history and the personal-provider tool limit.
 
-The Android source version is 2.8.0 (versionCode 47). Build and offline-check it
+The Android source version is 3.1.0 (versionCode 49). Build and offline-check it
 with the pinned toolchain:
 
 ```sh

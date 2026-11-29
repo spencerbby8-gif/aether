@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { signBeacon } from "./helpers/beacon-sign";
 import {
   liveLinkFrom,
   resetDiscoveryCache,
@@ -29,7 +30,7 @@ function beaconWith(tag: string, liveUrl: string) {
   return {
     data: [
       {
-        query: { m: `engine=${tag} AGENT LIVE LINK: ${liveUrl} (tools: web_search)` },
+        query: { m: signBeacon(`engine=${tag} AGENT LIVE LINK: ${liveUrl} (tools: web_search)`) },
         created_at: new Date().toISOString(),
       },
     ],
@@ -167,7 +168,7 @@ describe("engine D — fleet contract", () => {
 
 describe("engine D — beacon attribution", () => {
   it("attributes an engine=d tagged announcement to slot D", () => {
-    const signal = interpretBeacon([{ at: 1, text: `engine=d alive: ${LIVE_D} (idle 0 min)` }]);
+    const signal = interpretBeacon([{ at: 1, text: signBeacon(`engine=d alive: ${LIVE_D} (idle 0 min)`) }]);
     expect(signal.liveUrlD).toBe(LIVE_D);
     expect(signal.liveUrl).toBe(LIVE_D);
     expect(signal.liveUrlBySlot.d).toBe(LIVE_D);
@@ -175,10 +176,10 @@ describe("engine D — beacon attribution", () => {
 
   it("keeps all four tunnels distinct", () => {
     const signal = interpretBeacon([
-      { at: 1, text: `engine=a alive: https://a.test (idle 0 min)` },
-      { at: 2, text: `engine=b alive: https://b.test (idle 0 min)` },
-      { at: 3, text: `engine=c alive: https://c.test (idle 0 min)` },
-      { at: 4, text: `engine=d alive: ${LIVE_D} (idle 0 min)` },
+      { at: 1, text: signBeacon(`engine=a alive: https://a.test (idle 0 min)`) },
+      { at: 2, text: signBeacon(`engine=b alive: https://b.test (idle 0 min)`) },
+      { at: 3, text: signBeacon(`engine=c alive: https://c.test (idle 0 min)`) },
+      { at: 4, text: signBeacon(`engine=d alive: ${LIVE_D} (idle 0 min)`) },
     ]);
     expect(signal.liveUrlA).toBe("https://a.test");
     expect(signal.liveUrlB).toBe("https://b.test");
@@ -187,7 +188,7 @@ describe("engine D — beacon attribution", () => {
   });
 
   it("an untagged announcement is not attributed to D", () => {
-    const signal = interpretBeacon([{ at: 1, text: `alive: ${LIVE_D} (idle 0 min)` }]);
+    const signal = interpretBeacon([{ at: 1, text: signBeacon(`alive: ${LIVE_D} (idle 0 min)`) }]);
     expect(signal.liveUrl).toBe(LIVE_D);
     expect(signal.liveUrlD).toBeNull();
   });

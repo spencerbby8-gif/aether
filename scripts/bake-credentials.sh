@@ -53,6 +53,7 @@ cfg = {
     "offKey":       vals.get("offKey", ""),
     "beaconTopic":  vals.get("beaconTopic", ""),
     "beaconSecret": vals.get("beaconSecret", ""),
+    "beaconToken":  vals.get("beaconToken", ""),
     "telemetryTopic": vals.get("telemetryTopic", ""),
 }
 for slot in ("A", "B", "C", "D"):
@@ -60,13 +61,14 @@ for slot in ("A", "B", "C", "D"):
     if u and k:
         cfg["engine" + slot] = {"user": u, "key": k}
 
-optional = ("beaconSecret", "telemetryTopic")
+optional = ("beaconSecret", "beaconToken", "telemetryTopic")
 missing = [n for n, v in cfg.items() if not v and n not in optional]
 engines = [s for s in "ABCD" if "engine" + s in cfg]
 print(f"  engines baked : {', '.join(engines) or 'NONE'}")
 print(f"  kernelSlug    : {cfg['kernelSlug'] or '(MISSING)'}")
 print(f"  offKey        : {'set' if cfg['offKey'] else '(MISSING)'}")
 print(f"  beaconTopic   : {cfg['beaconTopic'] or '(MISSING)'}")
+print(f"  beaconToken   : {'set' if cfg['beaconToken'] else '(none - webhook channel skipped, ntfy carries announcements)'}")
 print(f"  telemetry     : {cfg['telemetryTopic'] or '(none)'}")
 if missing:
     print(f"  WARNING missing: {', '.join(missing)}")
