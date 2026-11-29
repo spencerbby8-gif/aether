@@ -235,17 +235,16 @@ public class LiveExecutionHandshakeTest {
                     reader.close();
                     found = sb.indexOf(text) >= 0;
                     if (!found) {
-                        android.util.Log.e("AETHER_TEST",
-                                "dump size=" + sb.length() + " containsDeny=" +
-                                sb.contains("Deny") + " containsApprove=" +
-                                sb.contains("Approve") + " containsCommand=" +
-                                sb.contains("printf"));
+                        System.out.println("AETHER_TEST dump size=" + sb.length() +
+                                " containsDeny=" + sb.contains("Deny") +
+                                " containsApprove=" + sb.contains("Approve") +
+                                " containsCommand=" + sb.contains("printf"));
                     }
                 } else {
-                    android.util.Log.e("AETHER_TEST", "dump file not found");
+                    System.out.println("AETHER_TEST dump file not found");
                 }
             } catch (Exception e) {
-                android.util.Log.e("AETHER_TEST", "dump failed: " + e);
+                System.out.println("AETHER_TEST dump failed: " + e);
             }
             if (!found) {
                 try { Thread.sleep(200); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
