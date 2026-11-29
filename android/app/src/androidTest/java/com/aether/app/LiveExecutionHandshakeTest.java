@@ -220,23 +220,22 @@ public class LiveExecutionHandshakeTest {
         // using UiAutomation.getFocusedWindowRoot() directly -- that path
         // does NOT call waitForIdle(). Poll with short sleeps between attempts.
         android.app.UiAutomation uiAutomation =
-                androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getUiAutomation();
-        UiObject2 found = null;
+                InstrumentationRegistry.getInstrumentation().getUiAutomation();
+        boolean found = false;
         long deadline = System.currentTimeMillis() + 5000;
-        while (System.currentTimeMillis() < deadline) {
+        while (!found && System.currentTimeMillis() < deadline) {
             android.view.accessibility.AccessibilityNodeInfo root = uiAutomation.getFocusedWindowRoot();
             if (root != null) {
                 java.util.List<android.view.accessibility.AccessibilityNodeInfo> nodes =
                         root.findAccessibilityNodeInfos(By.textContains(text));
-                if (nodes != null && !nodes.isEmpty()) {
-                    found = new UiObject2(nodes.get(0));
-                }
+                found = nodes != null && !nodes.isEmpty();
                 root.recycle();
             }
-            if (found != null) break;
-            try { Thread.sleep(150); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+            if (!found) {
+                try { Thread.sleep(150); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+            }
         }
-        assertNotNull("Missing " + text, found);
+        assertTrue("Missing " + text, found);
     }
     private void shot(String name) {
         // waitForIdle() blocks ~10s on the streaming UI's 200ms tick; a short
