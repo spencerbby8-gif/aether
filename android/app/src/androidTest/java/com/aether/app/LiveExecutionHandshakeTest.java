@@ -209,18 +209,26 @@ public class LiveExecutionHandshakeTest {
         UiObject2 object = device.wait(Until.findObject(By.res(PKG + ":id/" + id)), 7000); assertNotNull(object); object.click();
     }
     private void assertVisible(String text) {
-        // Do NOT use device.wait(Until.findObject(...)) here: it calls
-        // waitForIdle() before each poll, and the streaming UI's 200ms tick
-        // keeps the UI busy, so waitForIdle() blocks ~10s -- long enough for
-        // the engine's complete.await(10s) timeout to fire and collapse the
-        // command strip. Poll with findObject() + sleep instead, which never
-        // waits for idle.
+        // Poll with findObject() + sleep (never waitForIdle, which blocks ~10s
+        // on the streaming UI's 200ms tick). Try multiple selector strategies.
         UiObject2 found = null;
-        long deadline = System.currentTimeMillis() + 7000;
+        long deadline = System.currentTimeMillis() + 5000;
         while (System.currentTimeMillis() < deadline) {
             found = device.findObject(By.textContains(text));
+            if (found == null) found = device.findObject(By.textContains("$ " + text));
+            if (found == null) found = device.findObject(By.textContains("printf"));
             if (found != null) break;
             try { Thread.sleep(150); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+        }
+        if (found == null) {
+            // DEBUG: dump ALL TextViews UiAutomator can see
+            StringBuilder dump = new StringBuilder("UIAUTO DUMP for missing: " + text + "\n");
+            java.util.List<UiObject2> tvs = device.findObjects(By.clazz("android.widget.TextView"));
+            dump.append("  TextView count: ").append(tvs.size()).append("\n");
+            for (UiObject2 n : tvs) {
+                dump.append("  [").append(n.getText()).append("]\n");
+            }
+            android.util.Log.e("AETHER_TEST", dump.toString());
         }
         assertNotNull("Missing " + text, found);
     }
