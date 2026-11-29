@@ -1194,6 +1194,12 @@ public class ChatActivity extends AppCompatActivity {
                 if (AetherPrefs.animations(ChatActivity.this) && list.getAlpha() < 1f) {
                     list.animate().alpha(1f).translationY(0f).setDuration(180).start();
                 }
+                /* The runtime strip sits at the top of the bubble; when it
+                   expands (a command starts) the scroll position is often still
+                   at the old bottom, leaving the just-rendered detail above the
+                   fold. Scroll it into view so the live command text is visible
+                   to the user (and to the instrumentation selectors). */
+                scrollBottom();
             }
         }
 
