@@ -209,20 +209,27 @@ public class LiveExecutionHandshakeTest {
         UiObject2 object = device.wait(Until.findObject(By.res(PKG + ":id/" + id)), 7000); assertNotNull(object); object.click();
     }
     private void assertVisible(String text) {
-        UiObject2 found = device.wait(Until.findObject(By.textContains(text)), 3000);
-        if (found != null) { assertNotNull("Missing " + text, found); return; }
-        // DEBUG: dump all visible text for diagnosis
-        StringBuilder dump = new StringBuilder("VIEW DUMP for missing text: " + text + "\n");
-        java.util.List<UiObject2> nodes = device.findObjects(By.clazz("android.widget.TextView"));
-        dump.append("  TextView count: ").append(nodes.size()).append("\n");
-        for (UiObject2 n : nodes) {
-            String t = n.getText();
-            if (t != null && !t.isEmpty()) dump.append("  TextView: [").append(t).append("]\n");
+        // Do NOT use device.wait(Until.findObject(...)) here: it calls
+        // waitForIdle() before each poll, and the streaming UI's 200ms tick
+        // keeps the UI busy, so waitForIdle() blocks ~10s -- long enough for
+        // the engine's complete.await(10s) timeout to fire and collapse the
+        // command strip. Poll with findObject() + sleep instead, which never
+        // waits for idle.
+        UiObject2 found = null;
+        long deadline = System.currentTimeMillis() + 7000;
+        while (System.currentTimeMillis() < deadline) {
+            found = device.findObject(By.textContains(text));
+            if (found != null) break;
+            try { Thread.sleep(150); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
         }
-        android.util.Log.e("AETHER_TEST", dump.toString());
         assertNotNull("Missing " + text, found);
     }
-    private void shot(String name) { device.waitForIdle(); assertTrue(device.takeScreenshot(new File(output, name + ".png"))); }
+    private void shot(String name) {
+        // waitForIdle() blocks ~10s on the streaming UI's 200ms tick; a short
+        // sleep lets the frame settle without blocking.
+        try { Thread.sleep(300); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        assertTrue(device.takeScreenshot(new File(output, name + ".png")));
+    }
 
     private static final class TestEngine implements AutoCloseable {
         final ServerSocket server;
