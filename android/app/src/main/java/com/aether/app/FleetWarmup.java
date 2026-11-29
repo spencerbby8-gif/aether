@@ -18,6 +18,10 @@ public final class FleetWarmup {
 
     private static final Object LOCK = new Object();
     private static final Map<String, String> READY = new HashMap<>();
+    /** slot -> human-readable wake failure reason (401 key rejected, 429 quota,
+        network error, ...). Lets the UI name the real cause instead of a
+        generic "no route ready". */
+    private static final Map<String, String> FAILURES = new HashMap<>();
     private static final List<Listener> LISTENERS = new ArrayList<>();
     private static final AtomicBoolean RUNNING = new AtomicBoolean(false);
     private static ExecutorService workers;
@@ -65,7 +69,7 @@ public final class FleetWarmup {
             }, 300, 2_000);
             markReady(engine.slot, live);
         } catch (Exception e) {
-            markFailed();
+            markFailed(engine.slot, reasonFor(e));
         } finally {
             synchronized (LOCK) { LOCK.notifyAll(); }
             notifyListeners();
@@ -81,8 +85,50 @@ public final class FleetWarmup {
     }
 
     private static void markFailed() {
-        synchronized (LOCK) { failed++; LOCK.notifyAll(); }
+        markFailed(null, "unknown failure");
+    }
+
+    private static void markFailed(String slot, String reason) {
+        synchronized (LOCK) {
+            failed++;
+            if (slot != null) FAILURES.put(slot, reason);
+            LOCK.notifyAll();
+        }
         notifyListeners();
+    }
+
+    /** Map an exception to a short, user-facing cause: HTTP 401 key rejected,
+        HTTP 429 quota exhausted, network/timeout, or the exception message. */
+    private static String reasonFor(Exception e) {
+        String msg = String.valueOf(e.getMessage());
+        String cls = e.getClass().getSimpleName();
+        if (msg.contains("401") || msg.toLowerCase().contains("unauthorized"))
+            return "key rejected (HTTP 401)";
+        if (msg.contains("429") || msg.toLowerCase().contains("quota")
+                || msg.toLowerCase().contains("rate limit"))
+            return "quota exhausted (HTTP 429)";
+        if (cls.contains("Timeout") || msg.toLowerCase().contains("timeout")
+                || msg.toLowerCase().contains("unresolved") || msg.toLowerCase().contains("connect"))
+            return "network error (" + cls + ")";
+        return msg.length() > 80 ? msg.substring(0, 80) : msg;
+    }
+
+    /** Per-engine wake-failure summary in A→B→C→D order, for the UI error path. */
+    public static String failureSummary() {
+        synchronized (LOCK) {
+            if (FAILURES.isEmpty()) return "";
+            StringBuilder sb = new StringBuilder("Engines failed to wake: ");
+            boolean first = true;
+            for (String slot : EngineRouter.order()) {
+                String r = FAILURES.get(slot);
+                if (r != null) {
+                    if (!first) sb.append("; ");
+                    sb.append(slot).append(" ").append(r);
+                    first = false;
+                }
+            }
+            return sb.toString();
+        }
     }
 
     public static void addListener(Listener listener) {

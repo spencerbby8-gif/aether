@@ -162,6 +162,27 @@ public class ApkLiveVerificationProof {
         check("AUTO skips a 429/quota engine and rotates", !d2.ok(),
                 "ok=" + d2.ok());
 
+        // Full rotation: A key-rejected (401), B quota-exhausted (429),
+        // C live -> AUTO must route to C, skipping the two dead engines.
+        List<EngineRouter.SlotState> rot = new ArrayList<>();
+        rot.add(new EngineRouter.SlotState("a", false, null, "key rejected", 401));
+        rot.add(new EngineRouter.SlotState("b", false, null, "quota", 429));
+        rot.add(new EngineRouter.SlotState("c", true, "https://c.example", null, 200));
+        rot.add(new EngineRouter.SlotState("d", false, null, "off", -1));
+        EngineRouter.Decision dc = EngineRouter.route(EngineRouter.AUTO, rot);
+        check("AUTO routes past a 401 key-fail and a 429 quota to the live C",
+                dc.ok() && "c".equals(dc.slot), "ok=" + dc.ok() + " slot=" + dc.slot);
+
+        // All engines down -> AUTO must fail clearly, not pick a dead route.
+        List<EngineRouter.SlotState> dead = new ArrayList<>();
+        dead.add(new EngineRouter.SlotState("a", false, null, "key rejected", 401));
+        dead.add(new EngineRouter.SlotState("b", false, null, "quota", 429));
+        dead.add(new EngineRouter.SlotState("c", false, null, "off", -1));
+        dead.add(new EngineRouter.SlotState("d", false, null, "booting", -1));
+        EngineRouter.Decision dd = EngineRouter.route(EngineRouter.AUTO, dead);
+        check("AUTO fails clearly when every engine is down", !dd.ok(),
+                "ok=" + dd.ok());
+
         System.out.println();
         System.out.println("APK LIVE VERIFICATION  " + pass + " passed, " + fail + " failed");
         if (fail > 0) System.exit(1);

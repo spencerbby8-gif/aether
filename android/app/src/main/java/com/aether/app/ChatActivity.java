@@ -1949,7 +1949,10 @@ public class ChatActivity extends AppCompatActivity {
                 return;
             }
 
-            final String failure = "No built-in route became ready. Check your connection and quota, then try again.";
+            String detail = FleetWarmup.failureSummary();
+            final String failure = "No built-in route became ready."
+                    + (detail.isEmpty() ? " Check your connection and quota, then try again."
+                                        : " " + detail + ". Check quota/keys, then try again.");
             ui.post(() -> {
                 setStreaming(false);
                 markError(model, failure);
