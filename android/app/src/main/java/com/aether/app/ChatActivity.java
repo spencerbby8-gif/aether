@@ -14,6 +14,7 @@ import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.util.Log;
 import android.view.animation.AlphaAnimation;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
@@ -1124,7 +1125,8 @@ public class ChatActivity extends AppCompatActivity {
                state, so nothing can render or animate. */
             if (discussionMode) return false;
             AgentActivity.Step wasOpen = model.open();
-            if (!model.feed(raw)) return false;
+            if (!model.feed(raw)) { Log.d("AETHER", "event DROPPED raw=" + raw); return false; }
+            Log.d("AETHER", "event OK raw=" + raw + " steps=" + model.steps().size());
             running = true;
             AgentActivity.Step open = model.open();
             if (open != null) {
@@ -1188,6 +1190,8 @@ public class ChatActivity extends AppCompatActivity {
             chevron.setVisibility(detail ? View.VISIBLE : View.GONE);
             card.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
             boolean show = expanded && detail;
+            Log.d("AETHER", "render show=" + show + " exp=" + expanded + " det=" + detail
+                    + " running=" + running + " steps=" + model.steps().size());
             list.setVisibility(show ? View.VISIBLE : View.GONE);
             if (show) {
                 renderList();
