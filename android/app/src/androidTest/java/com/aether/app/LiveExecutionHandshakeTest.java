@@ -218,34 +218,19 @@ public class LiveExecutionHandshakeTest {
         UiObject2 object = device.wait(Until.findObject(By.res(PKG + ":id/" + id)), 7000); assertNotNull(object); object.click();
     }
     private void assertVisible(String text) {
-        // device.findObject() blocks ~10s on waitForIdle() because the
-        // streaming UI's 200ms tick never goes idle. Use combined shell
-        // uiautomator dump && cat to get the accessibility tree XML in one
-        // call. Poll with sleeps.
-        boolean found = false;
-        String content = "";
+        // device.findObject() blocks ~10s on waitForIdle() when the streaming
+        // UI is ticking. But once the approval card appears, the UI is idle
+        // (static card, no streaming tick), so findObject() returns quickly.
+        // Poll with short sleeps to handle the transition period.
+        UiObject2 found = null;
         long deadline = System.currentTimeMillis() + 5000;
-        while (!found && System.currentTimeMillis() < deadline) {
-            try {
-                content = device.executeShellCommand(
-                        "uiautomator dump /sdcard/aether_dump.xml && cat /sdcard/aether_dump.xml");
-                found = content.indexOf(text) >= 0;
-                if (!found) {
-                    System.out.println("AETHER_TEST dump len=" + content.length() +
-                            " hasDeny=" + (content.indexOf("Deny") >= 0) +
-                            " hasApprove=" + (content.indexOf("Approve") >= 0) +
-                            " hasCommand=" + (content.indexOf("printf") >= 0) +
-                            " hasApproval=" + (content.indexOf("APPROVAL") >= 0) +
-                            " head=[" + content.substring(0, Math.min(400, content.length())).replace("\n", " ") + "]");
-                }
-            } catch (Exception e) {
-                System.out.println("AETHER_TEST dump failed: " + e);
-            }
-            if (!found) {
-                try { Thread.sleep(200); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+        while (found == null && System.currentTimeMillis() < deadline) {
+            found = device.findObject(By.textContains(text));
+            if (found == null || !found.exists()) {
+                try { Thread.sleep(150); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
             }
         }
-        assertTrue("Missing " + text, found);
+        assertNotNull("Missing " + text, found);
     }
     private void shot(String name) {
         // waitForIdle() blocks ~10s on the streaming UI's 200ms tick; a short
