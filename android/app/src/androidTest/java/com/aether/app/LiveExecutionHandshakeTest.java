@@ -52,6 +52,7 @@ public class LiveExecutionHandshakeTest {
     private static final String COMMAND = "printf live-approval-proof";
     private UiDevice device;
     private File output;
+    private final AtomicReference<ChatActivity> activityRef = new AtomicReference<>();
 
     @Before public void setUp() {
         device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
@@ -170,8 +171,7 @@ public class LiveExecutionHandshakeTest {
         // The activity is captured on the main thread, but the turn itself runs
         // on its own thread -- exactly as a send does. Invoking it inside
         // onActivity would block the main looper that renders the approval card.
-        final ChatActivity[] activityRef = new ChatActivity[1];
-        scenario.onActivity(activity -> activityRef[0] = activity);
+        scenario.onActivity(activity -> activityRef.set(activity));
         final AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread thread = new Thread(() -> {
             try {
@@ -219,18 +219,40 @@ public class LiveExecutionHandshakeTest {
     }
     private void assertVisible(String text) {
         // device.findObject() blocks ~10s on waitForIdle() when the streaming
-        // UI is ticking. But once the approval card appears, the UI is idle
-        // (static card, no streaming tick), so findObject() returns quickly.
-        // Poll with short sleeps to handle the transition period.
-        UiObject2 found = null;
+        // UI's 200ms tick is active. Bypass UiAutomator entirely: check the
+        // app's view hierarchy directly via ActivityScenario. Poll with sleeps.
+        boolean found = false;
         long deadline = System.currentTimeMillis() + 5000;
-        while (found == null && System.currentTimeMillis() < deadline) {
-            found = device.findObject(By.textContains(text));
-            if (found == null) {
+        while (!found && System.currentTimeMillis() < deadline) {
+            ChatActivity activity = activityRef.get();
+            if (activity != null) {
+                found = viewContainsText(activity, text);
+            }
+            if (!found) {
                 try { Thread.sleep(150); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
             }
         }
-        assertNotNull("Missing " + text, found);
+        assertTrue("Missing " + text, found);
+    }
+
+    private boolean viewContainsText(android.app.Activity activity, String text) {
+        if (activity == null) return false;
+        android.view.View root = activity.getWindow().getDecorView();
+        return findTextInView(root, text);
+    }
+
+    private boolean findTextInView(android.view.View view, String text) {
+        if (view instanceof android.widget.TextView) {
+            String v = ((android.widget.TextView) view).getText().toString();
+            if (v.contains(text)) return true;
+        }
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup vg = (android.view.ViewGroup) view;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                if (findTextInView(vg.getChildAt(i), text)) return true;
+            }
+        }
+        return false;
     }
     private void shot(String name) {
         // waitForIdle() blocks ~10s on the streaming UI's 200ms tick; a short
