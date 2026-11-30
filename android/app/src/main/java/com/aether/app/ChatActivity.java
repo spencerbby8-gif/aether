@@ -1203,6 +1203,8 @@ public class ChatActivity extends AppCompatActivity {
                 scrollBottom();
             }
         }
+    }
+
     /** True once the panel has a real run_command step, running or finished. */
     private static boolean mentionsCommand(ActivityPanel panel) {
         for (AgentActivity.Step step : panel.model.steps()) {
