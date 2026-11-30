@@ -159,7 +159,6 @@ final class AgentTimelineView extends LinearLayout {
                 block.addView(stepRow(phase, step, i, firstStep + i));
             }
         }
-                        + " blockChildren=" + block.getChildCount());
 
         LayoutParams lp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -306,7 +305,6 @@ final class AgentTimelineView extends LinearLayout {
                         ? "$ " + step.detail : step.detail, 11, Ui.DIM);
                 if ("run_command".equals(step.tool)) detail.setTypeface(Ui.mono(context));
                 detail.setTextIsSelectable(true);
-                                        + "] tool=" + step.tool + " expanded=" + expanded);
                 well.addView(detail);
             }
             if (step.chars > 0) {

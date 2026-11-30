@@ -1189,7 +1189,6 @@ public class ChatActivity extends AppCompatActivity {
             chevron.setVisibility(detail ? View.VISIBLE : View.GONE);
             card.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
             boolean show = expanded && detail;
-                                + " running=" + running + " steps=" + model.steps().size());
             list.setVisibility(show ? View.VISIBLE : View.GONE);
             if (show) {
                 renderList();
