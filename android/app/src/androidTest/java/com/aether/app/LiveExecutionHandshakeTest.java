@@ -225,7 +225,7 @@ public class LiveExecutionHandshakeTest {
         while (!found && System.currentTimeMillis() < deadline) {
             try {
                 content = device.executeShellCommand(
-                        "uiautomator dump /data/local/tmp/aether_dump.xml && cat /data/local/tmp/aether_dump.xml");
+                        "uiautomator dump /sdcard/aether_dump.xml && cat /sdcard/aether_dump.xml");
                 found = content.indexOf(text) >= 0;
                 if (!found) {
                     System.out.println("AETHER_TEST dump len=" + content.length() +
