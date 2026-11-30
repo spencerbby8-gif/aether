@@ -219,7 +219,9 @@ public class LiveExecutionHandshakeTest {
         // streaming UI's 200ms tick never goes idle. Solution: set a very
         // short waitForIdle timeout so findObject() returns quickly, then
         // poll with short sleeps.
-        device.setWaitForIdleTimeout(100);
+        android.app.UiAutomation uiAutomation =
+                InstrumentationRegistry.getInstrumentation().getUiAutomation();
+        uiAutomation.setWaitForIdleTimeout(100);
         UiObject2 found = null;
         long deadline = System.currentTimeMillis() + 5000;
         while (found == null && System.currentTimeMillis() < deadline) {
