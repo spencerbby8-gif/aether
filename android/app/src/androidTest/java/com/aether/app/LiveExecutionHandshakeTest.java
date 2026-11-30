@@ -224,8 +224,9 @@ public class LiveExecutionHandshakeTest {
         long deadline = System.currentTimeMillis() + 5000;
         while (!found && System.currentTimeMillis() < deadline) {
             try {
-                device.executeShellCommand("uiautomator dump /sdcard/aether_dump.xml");
-                java.io.File dump = new java.io.File("/sdcard/aether_dump.xml");
+                String dumpOut = device.executeShellCommand(
+                        "uiautomator dump /data/local/tmp/aether_dump.xml 2>&1");
+                java.io.File dump = new java.io.File("/data/local/tmp/aether_dump.xml");
                 if (dump.exists()) {
                     java.io.BufferedReader reader = new java.io.BufferedReader(
                             new java.io.FileReader(dump));
@@ -241,7 +242,7 @@ public class LiveExecutionHandshakeTest {
                                 " containsCommand=" + (sb.indexOf("printf") >= 0));
                     }
                 } else {
-                    System.out.println("AETHER_TEST dump file not found");
+                    System.out.println("AETHER_TEST dump file not found. shell out=" + dumpOut);
                 }
             } catch (Exception e) {
                 System.out.println("AETHER_TEST dump failed: " + e);
