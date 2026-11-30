@@ -226,7 +226,7 @@ public class LiveExecutionHandshakeTest {
         long deadline = System.currentTimeMillis() + 5000;
         while (found == null && System.currentTimeMillis() < deadline) {
             found = device.findObject(By.textContains(text));
-            if (found == null || !found.exists()) {
+            if (found == null) {
                 try { Thread.sleep(150); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
             }
         }
