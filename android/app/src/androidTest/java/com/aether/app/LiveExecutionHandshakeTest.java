@@ -175,7 +175,7 @@ public class LiveExecutionHandshakeTest {
         final AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread thread = new Thread(() -> {
             try {
-                stream.invoke(activityRef[0], engine.url(), "execute the proof command", "execute the proof command",
+                stream.invoke(activityRef.get(), engine.url(), "execute the proof command", "execute the proof command",
                         bubble[0], new ArrayList<String>(), new ArrayList<EngineCore.Msg>(), false);
             } catch (Throwable e) { failure.set(e); }
         }, "aether-live-proof-turn");
