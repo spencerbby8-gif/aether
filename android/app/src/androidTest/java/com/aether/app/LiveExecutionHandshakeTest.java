@@ -95,6 +95,9 @@ public class LiveExecutionHandshakeTest {
         AetherPrefs.theme(InstrumentationRegistry.getInstrumentation().getTargetContext(), "Midnight");
         try (TestEngine engine = new TestEngine(true); ActivityScenario<ChatActivity> scenario = launch()) {
             execute(scenario, engine, false);
+            // Wait for the approval card to appear (also initializes accessibility
+            // service so uiautomator dump works) before asserting Deny visibility.
+            assertNotNull("Approval card missing", device.wait(Until.findObject(By.text("Approve once")), 7000));
             assertVisible("Deny"); assertFalse(engine.started.get());
             shot("dark-manual-command-before-execution");
             click("Deny");
