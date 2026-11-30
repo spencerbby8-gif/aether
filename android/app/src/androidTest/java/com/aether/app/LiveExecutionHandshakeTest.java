@@ -217,23 +217,34 @@ public class LiveExecutionHandshakeTest {
     private void assertVisible(String text) {
         // device.findObject() blocks ~10s on waitForIdle() because the
         // streaming UI's 200ms tick never goes idle. Use shell uiautomator
-        // dump to get the accessibility tree XML directly. Poll with sleeps.
+        // dump to get the accessibility tree XML, read it via Java FileReader.
+        // Poll with sleeps.
         boolean found = false;
         String content = "";
         long deadline = System.currentTimeMillis() + 5000;
         while (!found && System.currentTimeMillis() < deadline) {
             try {
                 device.executeShellCommand("uiautomator dump /sdcard/aether_dump.xml");
-                content = device.executeShellCommand("cat /sdcard/aether_dump.xml");
-                found = content.indexOf(text) >= 0;
-                if (!found) {
-                    // Log first 500 chars to see what IS in the dump
-                    int len = content.length();
-                    System.out.println("AETHER_TEST dump len=" + len +
-                            " hasDeny=" + (content.indexOf("Deny") >= 0) +
-                            " hasApprove=" + (content.indexOf("Approve") >= 0) +
-                            " hasCommand=" + (content.indexOf("printf") >= 0) +
-                            " head=[" + content.substring(0, Math.min(300, len)).replace("\n", " ") + "]");
+                java.io.File dump = new java.io.File("/sdcard/aether_dump.xml");
+                if (dump.exists()) {
+                    java.io.BufferedReader reader = new java.io.BufferedReader(
+                            new java.io.FileReader(dump));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = reader.readLine()) != null) sb.append(line);
+                    reader.close();
+                    content = sb.toString();
+                    found = content.indexOf(text) >= 0;
+                    if (!found) {
+                        System.out.println("AETHER_TEST dump len=" + content.length() +
+                                " hasDeny=" + (content.indexOf("Deny") >= 0) +
+                                " hasApprove=" + (content.indexOf("Approve") >= 0) +
+                                " hasCommand=" + (content.indexOf("printf") >= 0) +
+                                " hasApproval=" + (content.indexOf("APPROVAL") >= 0) +
+                                " head=[" + content.substring(0, Math.min(400, content.length())).replace("\n", " ") + "]");
+                    }
+                } else {
+                    System.out.println("AETHER_TEST dump file not found");
                 }
             } catch (Exception e) {
                 System.out.println("AETHER_TEST dump failed: " + e);
