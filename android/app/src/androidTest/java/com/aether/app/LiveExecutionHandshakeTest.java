@@ -215,34 +215,23 @@ public class LiveExecutionHandshakeTest {
         UiObject2 object = device.wait(Until.findObject(By.res(PKG + ":id/" + id)), 7000); assertNotNull(object); object.click();
     }
     private void assertVisible(String text) {
-        // device.findObject() blocks ~10s because UiAutomator's idle detection
-        // cannot detect idle on the streaming UI's 200ms tick. Bypass the Java
-        // API entirely: use "uiautomator dump" shell command to dump the
-        // accessibility tree to a file, then search the XML for the text.
-        // This never calls waitForIdle().
+        // device.findObject() blocks ~10s on waitForIdle() because the
+        // streaming UI's 200ms tick never goes idle. Use shell uiautomator
+        // dump + cat to get the accessibility tree XML directly without
+        // any waitForIdle() call. Poll with short sleeps.
         boolean found = false;
+        String content = "";
         long deadline = System.currentTimeMillis() + 5000;
         while (!found && System.currentTimeMillis() < deadline) {
             try {
-                String dumpOut = device.executeShellCommand(
-                        "uiautomator dump /data/local/tmp/aether_dump.xml 2>&1");
-                java.io.File dump = new java.io.File("/data/local/tmp/aether_dump.xml");
-                if (dump.exists()) {
-                    java.io.BufferedReader reader = new java.io.BufferedReader(
-                            new java.io.FileReader(dump));
-                    StringBuilder sb = new StringBuilder();
-                    String line;
-                    while ((line = reader.readLine()) != null) sb.append(line);
-                    reader.close();
-                    found = sb.indexOf(text) >= 0;
-                    if (!found) {
-                        System.out.println("AETHER_TEST dump size=" + sb.length() +
-                                " containsDeny=" + (sb.indexOf("Deny") >= 0) +
-                                " containsApprove=" + (sb.indexOf("Approve") >= 0) +
-                                " containsCommand=" + (sb.indexOf("printf") >= 0));
-                    }
-                } else {
-                    System.out.println("AETHER_TEST dump file not found. shell out=" + dumpOut);
+                content = device.executeShellCommand(
+                        "uiautomator dump /data/local/tmp/aether_dump.xml && cat /data/local/tmp/aether_dump.xml");
+                found = content.indexOf(text) >= 0;
+                if (!found) {
+                    System.out.println("AETHER_TEST dump size=" + content.length() +
+                            " containsDeny=" + (content.indexOf("Deny") >= 0) +
+                            " containsApprove=" + (content.indexOf("Approve") >= 0) +
+                            " containsCommand=" + (content.indexOf("printf") >= 0));
                 }
             } catch (Exception e) {
                 System.out.println("AETHER_TEST dump failed: " + e);
