@@ -14,7 +14,6 @@ import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.util.Log;
 import android.view.animation.AlphaAnimation;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
@@ -1125,8 +1124,8 @@ public class ChatActivity extends AppCompatActivity {
                state, so nothing can render or animate. */
             if (discussionMode) return false;
             AgentActivity.Step wasOpen = model.open();
-            if (!model.feed(raw)) { Log.d("AETHER", "event DROPPED raw=" + raw); return false; }
-            Log.d("AETHER", "event OK raw=" + raw + " steps=" + model.steps().size());
+            if (!model.feed(raw)) { return false; }
+            
             running = true;
             AgentActivity.Step open = model.open();
             if (open != null) {
@@ -1190,8 +1189,7 @@ public class ChatActivity extends AppCompatActivity {
             chevron.setVisibility(detail ? View.VISIBLE : View.GONE);
             card.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
             boolean show = expanded && detail;
-            Log.d("AETHER", "render show=" + show + " exp=" + expanded + " det=" + detail
-                    + " running=" + running + " steps=" + model.steps().size());
+                                + " running=" + running + " steps=" + model.steps().size());
             list.setVisibility(show ? View.VISIBLE : View.GONE);
             if (show) {
                 renderList();
@@ -1204,92 +1202,8 @@ public class ChatActivity extends AppCompatActivity {
                    fold. Scroll it into view so the live command text is visible
                    to the user (and to the instrumentation selectors). */
                 scrollBottom();
-                /* DEBUG: dump the list view hierarchy 500ms later to see
-                   what UiAutomator should be able to see. */
-                ui.postDelayed(() -> {
-                    StringBuilder d = new StringBuilder("LIST DUMP:\n");
-                    d.append("  list vis=").append(list.getVisibility())
-                     .append(" w=").append(list.getWidth()).append(" h=").append(list.getHeight()).append("\n");
-                    for (int i = 0; i < list.getChildCount(); i++) {
-                        View child = list.getChildAt(i);
-                        d.append("  child[").append(i).append("] cls=").append(child.getClass().getSimpleName())
-                         .append(" vis=").append(child.getVisibility())
-                         .append(" w=").append(child.getWidth()).append(" h=").append(child.getHeight()).append("\n");
-                        dumpViews(child, d, 1);
-                    }
-                    Log.d("AETHER", d.toString());
-                }, 500);
             }
         }
-
-        private void dumpViews(View v, StringBuilder d, int depth) {
-            if (depth > 9) return;
-            String indent = "  ".repeat(depth);
-            if (v instanceof TextView) {
-                d.append(indent).append("TextView text=[").append(((TextView) v).getText().toString())
-                 .append("] vis=").append(v.getVisibility())
-                 .append(" w=").append(v.getWidth()).append(" h=").append(v.getHeight()).append("\n");
-            } else if (v instanceof ViewGroup) {
-                d.append(indent).append(v.getClass().getSimpleName())
-                 .append(" vis=").append(v.getVisibility())
-                 .append(" alpha=").append(v.getAlpha())
-                 .append(" children=").append(((ViewGroup) v).getChildCount()).append("\n");
-                for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) {
-                    dumpViews(((ViewGroup) v).getChildAt(i), d, depth + 1);
-                }
-            }
-        }
-
-        private void renderList() {
-            list.removeAllViews();
-            // Grouped, layered, and driven only by steps the engine reported.
-            java.util.List<AgentRun.Phase> phases = AgentRun.of(
-                    model.steps(), model.reasoningCycles(), model.now(), running);
-            if (!phases.isEmpty()) {
-                AgentTimelineView timeline = new AgentTimelineView(ChatActivity.this,
-                        model, running && AetherPrefs.animations(ChatActivity.this),
-                        url -> openSource(url));
-                timeline.bind(phases, running);
-                list.addView(timeline, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-                /* Live elapsed numbers (reasoning + open step) tick from real
-                   wall time while the turn runs and the panel is on screen. */
-                if (running) timeline.startTick();
-            }
-            if (report != null && !report.isEmpty()) {
-                TextView heading = Ui.tv(ChatActivity.this, "TASK SUMMARY", 10, Ui.DIM);
-                heading.setLetterSpacing(.1f);
-                heading.setPadding(Ui.dp(ChatActivity.this, 4), Ui.dp(ChatActivity.this, 14), 0,
-                        Ui.dp(ChatActivity.this, 5));
-                list.addView(heading);
-                for (String rawLine : report.split("\n")) {
-                    if (rawLine.trim().isEmpty()) continue;
-                    TextView rr = Ui.tv(ChatActivity.this, humanReportLine(rawLine.trim()), 11, Ui.DIM);
-                    rr.setPadding(Ui.dp(ChatActivity.this, 12), Ui.dp(ChatActivity.this, 2), 0, 0);
-                    list.addView(rr);
-                }
-            }
-        }
-
-        private String iconFor(String tool) {
-            if ("web_search".equals(tool)) return "⌕";
-            if ("fetch_page".equals(tool) || "crawl_site".equals(tool) || "browser".equals(tool)) return "↗";
-            if ("run_command".equals(tool)) return "›";
-            if ("generate_image".equals(tool) || "generate_voice".equals(tool)) return "✦";
-            return "•";
-        }
-
-        private String humanReportLine(String line) {
-            return line.replace("State: COMPLETED", "Status: Finished")
-                    .replace("State: FAILED", "Status: Needs attention")
-                    .replace("State: CANCELLED", "Status: Stopped")
-                    .replace("EXECUTING", "In progress")
-                    .replace("NOT FINISHED.", "Not finished.")
-                    .replace("FAILED", "Needs attention")
-                    .replace("RUNNING", "In progress");
-        }
-    }
-
     /** True once the panel has a real run_command step, running or finished. */
     private static boolean mentionsCommand(ActivityPanel panel) {
         for (AgentActivity.Step step : panel.model.steps()) {

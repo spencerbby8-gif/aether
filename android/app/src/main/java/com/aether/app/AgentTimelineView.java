@@ -9,7 +9,6 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
-import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -160,8 +159,7 @@ final class AgentTimelineView extends LinearLayout {
                 block.addView(stepRow(phase, step, i, firstStep + i));
             }
         }
-        Log.d("AETHER", "phaseBlock: synthetic=" + phase.synthetic + " steps=" + phase.steps.size()
-                + " blockChildren=" + block.getChildCount());
+                        + " blockChildren=" + block.getChildCount());
 
         LayoutParams lp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -308,8 +306,7 @@ final class AgentTimelineView extends LinearLayout {
                         ? "$ " + step.detail : step.detail, 11, Ui.DIM);
                 if ("run_command".equals(step.tool)) detail.setTypeface(Ui.mono(context));
                 detail.setTextIsSelectable(true);
-                Log.d("AETHER", "stepRow detail text=[" + detail.getText().toString()
-                        + "] tool=" + step.tool + " expanded=" + expanded);
+                                        + "] tool=" + step.tool + " expanded=" + expanded);
                 well.addView(detail);
             }
             if (step.chars > 0) {
