@@ -1203,6 +1203,38 @@ public class ChatActivity extends AppCompatActivity {
                 scrollBottom();
             }
         }
+
+        private void renderList() {
+            list.removeAllViews();
+            // Grouped, layered, and driven only by steps the engine reported.
+            java.util.List<AgentRun.Phase> phases = AgentRun.of(
+                    model.steps(), model.reasoningCycles(), model.now(), running);
+            if (!phases.isEmpty()) {
+                AgentTimelineView timeline = new AgentTimelineView(ChatActivity.this,
+                        model, running && AetherPrefs.animations(ChatActivity.this),
+                        url -> openSource(url));
+                timeline.bind(phases, running);
+                list.addView(timeline, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                /* Live elapsed numbers (reasoning + open step) tick from real
+                   wall time while the turn runs and the panel is on screen. */
+                if (running) timeline.startTick();
+            }
+            if (report != null && !report.isEmpty()) {
+                TextView heading = Ui.tv(ChatActivity.this, "TASK SUMMARY", 10, Ui.DIM);
+                heading.setLetterSpacing(.1f);
+                heading.setPadding(Ui.dp(ChatActivity.this, 4), Ui.dp(ChatActivity.this, 14), 0,
+                        Ui.dp(ChatActivity.this, 5));
+                list.addView(heading);
+                for (String rawLine : report.split("\n")) {
+                    if (rawLine.trim().isEmpty()) continue;
+                    TextView rr = Ui.tv(ChatActivity.this, humanReportLine(rawLine.trim()), 11, Ui.DIM);
+                    rr.setPadding(Ui.dp(ChatActivity.this, 12), Ui.dp(ChatActivity.this, 2), 0, 0);
+                    list.addView(rr);
+                }
+            }
+        }
+
     }
 
     /** True once the panel has a real run_command step, running or finished. */
