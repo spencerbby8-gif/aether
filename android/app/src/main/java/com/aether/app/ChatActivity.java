@@ -1235,6 +1235,16 @@ public class ChatActivity extends AppCompatActivity {
             }
         }
 
+
+        private String humanReportLine(String line) {
+            return line.replace("State: COMPLETED", "Status: Finished")
+                    .replace("State: FAILED", "Status: Needs attention")
+                    .replace("State: CANCELLED", "Status: Stopped")
+                    .replace("EXECUTING", "In progress")
+                    .replace("NOT FINISHED.", "Not finished.")
+                    .replace("FAILED", "Needs attention")
+                    .replace("RUNNING", "In progress");
+        }
     }
 
     /** True once the panel has a real run_command step, running or finished. */
