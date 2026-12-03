@@ -1,4 +1,4 @@
-import type { AgentEvent, AttachmentMeta, ChatTurn } from "@/lib/types";
+import type { AgentEvent, AttachmentMeta, ChatTurn, CommandApproval, EngineSlot } from "@/lib/types";
 import { uid } from "@/lib/utils";
 import { readNdjson } from "@/lib/engine-client";
 import { controlAuthHeaders } from "@/lib/control-auth";
@@ -16,6 +16,18 @@ const CONNECT_TIMEOUT_MS = 30_000;
  */
 
 export type EngineRouting = "auto" | "a" | "b" | "c" | "d";
+
+function isEngineSlot(value: unknown): value is EngineSlot {
+  return value === "a" || value === "b" || value === "c" || value === "d";
+}
+
+function isApprovalId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{32}$/i.test(value);
+}
+
+function isApprovalSession(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9._:@-]{1,128}$/.test(value);
+}
 
 /** Keep internal fleet slot identities out of user-facing chat errors. */
 export function publicEngineError(message: string): string {
@@ -54,7 +66,7 @@ const WAKE_TICK_MS = 5_000;
  * generations, because the engine legitimately spends minutes in its tool loop.
  * Aligned with the server's own stream ceiling so the client never gives up on a
  * request the server is still honouring. */
-const REQUEST_TIMEOUT_MS = 900_000;
+const REQUEST_TIMEOUT_MS = 1_200_000;
 
 /**
  * If the fleet is mid-boot, wait for it instead of failing. Each tick
@@ -210,6 +222,8 @@ export async function runEngineChat(options: {
   streaming: boolean;
   mode: EngineRouting;
   instructions?: string;
+  /** Stable conversation workspace id; reused by automatic continuations. */
+  sessionId?: string;
   onEvent: (event: AgentEvent) => void;
 }): Promise<EngineChatOutcome> {
   /* HARD TIMEOUT: race the actual work against a timer so a hung engine
@@ -245,7 +259,9 @@ async function runEngineChatInner(options: {
   streaming: boolean;
   mode: EngineRouting;
   instructions?: string;
+  sessionId?: string;
   onEvent: (event: AgentEvent) => void;
+  autoResumeDepth?: number;
 }): Promise<EngineChatOutcome> {
   const { turns, signal, streaming, mode, instructions, onEvent } = options;
   const attachments: AttachmentMeta[] = [];
@@ -253,6 +269,9 @@ async function runEngineChatInner(options: {
   let content = "";
   let thinking = "";
   let failed: string | undefined;
+  let serverTruncated = false;
+  let serverTruncatedRetriable: boolean | undefined;
+  let commandApprovalSeen = false;
   let engineState: string | undefined;
   let engineUsed: string | undefined;
 
@@ -295,7 +314,16 @@ async function runEngineChatInner(options: {
     fetch("/api/agent/stream", {
       method: "POST",
       headers: { "content-type": "application/json", ...authHeaders },
-      body: JSON.stringify({ messages, tools: true, engine: mode }),
+      body: JSON.stringify({
+        messages,
+        tools: true,
+        engine: mode,
+        session: options.sessionId,
+        /* Explicit, never auto-run. The server also hardcodes false as a
+           default-deny guarantee for clients that omit this field. */
+        auto_run_commands: false,
+        approval_ui: "aether-web-v1",
+      }),
       signal: connectSignal(),
     });
 
@@ -346,10 +374,11 @@ async function runEngineChatInner(options: {
     return { status: "error", text: "", error: detail, engineState, engine: engineUsed, attachments };
   }
 
-  /* Stream-read watchdog: if no line arrives for 60s, abort the stream.
-   * Without this a hung engine (sends nothing, never closes) would block
-   * the request forever — the primary cause of "stuck on Thinking". */
-  const IDLE_TIMEOUT_MS = 60_000;
+  /* Stream-read watchdog: allow slightly longer than the server's 270s idle
+   * budget so the proxy can emit its explicit truncated terminal frame before
+   * this client abandons the response. Without a finite limit, a hung engine
+   * (sends nothing, never closes) would block the request forever. */
+  const IDLE_TIMEOUT_MS = 295_000;
   const idleController = new AbortController();
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   const resetIdle = () => {
@@ -377,6 +406,42 @@ async function runEngineChatInner(options: {
     for await (const line of readNdjson(response, streamSignal)) {
       resetIdle(); // data arrived — reset the idle watchdog
       if (signal.aborted) break;
+
+      const approval = line.approval as
+        | { id?: unknown; session?: unknown; engine?: unknown; tool?: unknown; command?: unknown }
+        | undefined;
+      if (approval) {
+        commandApprovalSeen = true;
+        if (
+          isApprovalId(approval.id) &&
+          isApprovalSession(approval.session) &&
+          isEngineSlot(approval.engine) &&
+          approval.tool === "run_command" &&
+          typeof approval.command === "string" &&
+          approval.command.trim()
+        ) {
+          const request: Omit<CommandApproval, "status" | "requestedDecision" | "note"> = {
+            id: approval.id,
+            session: approval.session,
+            engine: approval.engine,
+            tool: "run_command",
+            command: approval.command.slice(0, 12_000),
+            updatedAt: Date.now(),
+          };
+          onEvent({ type: "command_approval", approval: request });
+        } else {
+          onEvent({ type: "status", text: "A shell-command approval request could not be verified; it was denied." });
+        }
+      }
+      const approvalWaiting = line.approval_waiting as { id?: unknown } | undefined;
+      if (approvalWaiting && isApprovalId(approvalWaiting.id)) {
+        onEvent({ type: "command_approval_waiting", id: approvalWaiting.id });
+      }
+      const approvalResult = line.approval_result as { id?: unknown; approved?: unknown } | undefined;
+      if (approvalResult && isApprovalId(approvalResult.id) && typeof approvalResult.approved === "boolean") {
+        onEvent({ type: "command_approval_result", id: approvalResult.id, approved: approvalResult.approved });
+      }
+
       const message = line.message as { content?: string; thinking?: string } | undefined;
       if (message?.content) {
         const { answer, reasoning } = thinkFilter.feed(message.content);
@@ -412,8 +477,13 @@ async function runEngineChatInner(options: {
           }),
         );
       }
-      const error = line.error as { message?: string } | undefined;
-      if (error?.message) failed = publicEngineError(error.message);
+      const error = line.error as { message?: string; retriable?: boolean } | string | undefined;
+      const errorMessage = typeof error === "string" ? error : error?.message;
+      if (errorMessage) failed = publicEngineError(errorMessage);
+      if (typeof error === "object" && typeof error?.retriable === "boolean") {
+        serverTruncatedRetriable = error.retriable;
+      }
+      if (line.truncated === true) serverTruncated = true;
       if (line.done === true) break;
     }
   } catch (error) {
@@ -442,6 +512,52 @@ async function runEngineChatInner(options: {
     await Promise.all(artifactSaves).catch(() => {
       /* individual saves already swallow their own failures */
     });
+  }
+
+  const autoResumeDepth = options.autoResumeDepth ?? 0;
+  if (
+    serverTruncated &&
+    !commandApprovalSeen &&
+    serverTruncatedRetriable !== false &&
+    content.trim() &&
+    !signal.aborted &&
+    autoResumeDepth < 3
+  ) {
+    onEvent({
+      type: "status",
+      text: `The stream segment ended early; continuing the same task automatically (${autoResumeDepth + 1}/3)…`,
+    });
+    const resumePrompt =
+      "Continue the same task autonomously from the latest verified state. Do not repeat completed work or duplicate side effects. First inspect the current files/service state to see what already succeeded; then complete only the remaining steps, verify them, and report evidence.";
+    const separator = /\s$/.test(content) ? "" : "\n\n";
+    if (separator) onEvent({ type: "delta", text: separator });
+    const continuation = await runEngineChatInner({
+      ...options,
+      turns: [
+        ...turns,
+        { role: "assistant", content },
+        { role: "user", content: resumePrompt },
+      ],
+      autoResumeDepth: autoResumeDepth + 1,
+    });
+    return {
+      ...continuation,
+      text: content + separator + continuation.text,
+      attachments: [...attachments, ...continuation.attachments],
+      thinking: [thinking, continuation.thinking].filter(Boolean).join("\n") || undefined,
+    };
+  }
+  if (serverTruncated && commandApprovalSeen) {
+    failed =
+      "The stream ended after a shell-command approval was requested. Partial output was preserved. " +
+      "Automatic resume is disabled to avoid repeating side effects; check the workspace, then continue manually.";
+  } else if (serverTruncated && autoResumeDepth >= 3) {
+    const detail = failed ? ` Last engine message: ${failed}` : "";
+    failed =
+      `The task is still incomplete after ${autoResumeDepth} automatic continuations; ` +
+      `partial output was preserved.${detail}`;
+  } else if (serverTruncated && !failed) {
+    failed = "The engine marked this answer incomplete. Partial output was preserved.";
   }
 
   if (signal.aborted) {

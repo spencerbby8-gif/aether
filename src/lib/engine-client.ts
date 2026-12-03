@@ -308,6 +308,19 @@ export async function* readNdjson(response: Response, signal: AbortSignal): Asyn
         }
       }
     }
+    /* A terminal NDJSON record can be the final bytes without a trailing LF
+       (for example when a server or proxy closes immediately after its write).
+       Flush the decoder and parse that record rather than silently losing a
+       final done/truncated marker. */
+    buffer += decoder.decode();
+    const tail = buffer.trim();
+    if (tail) {
+      try {
+        yield JSON.parse(tail) as Record<string, unknown>;
+      } catch {
+        /* tolerate a malformed final keep-alive line */
+      }
+    }
   } finally {
     signal.removeEventListener("abort", onAbort);
     reader.releaseLock();

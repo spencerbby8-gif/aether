@@ -26,7 +26,7 @@ beforeEach(() => {
   process.env.AETHER_CONTROL_TOKEN = CONTROL_TOKEN;
 });
 
-function startEngine(behavior: "answer" | "tool" | "thinking" | "drop-mid-content" | "drop-silent") {
+function startEngine(behavior: "answer" | "tool" | "thinking" | "drop-mid-content" | "drop-silent" | "engine-truncated" | "engine-not-retriable" | "approval" | "approval-invalid") {
   return new Promise<string>((resolve) => {
     server = createServer((req, res) => {
       if (req.method === "GET" && req.url === "/api/ps") {
@@ -43,6 +43,23 @@ function startEngine(behavior: "answer" | "tool" | "thinking" | "drop-mid-conten
           res.write(JSON.stringify({ message: { role: "assistant", thinking: "↳ web_search returned 2 sources" }, done: false }) + "\n");
           res.write(JSON.stringify({ message: { role: "assistant", content: "Here are the results." }, done: false }) + "\n");
           res.end(JSON.stringify({ done: true }) + "\n");
+        } else if (behavior === "engine-truncated") {
+          /* The engine reports a bounded stall explicitly rather than dropping
+             the socket. The proxy must preserve this terminal state so the
+             client can decide whether a safe continuation is possible. */
+          res.write(JSON.stringify({ message: { role: "assistant", content: "Verified partial answer." }, done: false }) + "\n");
+          res.end(JSON.stringify({ done: true, truncated: true, error: { message: "The model stalled after partial output.", retriable: true } }));
+        } else if (behavior === "engine-not-retriable") {
+          res.write(JSON.stringify({ message: { role: "assistant", content: "A sensitive action needs review." }, done: false }) + "\n");
+          res.end(JSON.stringify({ done: true, truncated: true, error: { message: "Manual approval is required.", retriable: false } }));
+        } else if (behavior === "approval") {
+          res.write(JSON.stringify({ approval: { id: "a".repeat(32), session: "session-42", tool: "run_command", command: "ls -la" } }) + "\n");
+          res.write(JSON.stringify({ approval_waiting: { id: "a".repeat(32) } }) + "\n");
+          res.write(JSON.stringify({ message: { role: "assistant", content: "Waiting for approval." }, done: false }) + "\n");
+          res.end(JSON.stringify({ done: true, approval_result: { id: "a".repeat(32), approved: true } }));
+        } else if (behavior === "approval-invalid") {
+          res.write(JSON.stringify({ approval: { id: "not-a-valid-id", session: "session-42", tool: "run_command", command: "rm -rf /" } }) + "\n");
+          res.write(JSON.stringify({ done: true }) + "\n");
         } else if (behavior === "drop-mid-content") {
           /* The engine dies partway through an answer: real content arrives and
              then the socket is destroyed with no terminal event. This is the
@@ -160,6 +177,109 @@ describe("real NDJSON streaming through /api/agent/stream", () => {
   });
 });
 
+describe("an explicit engine truncation survives the proxy", () => {
+  it("forwards done:true, truncated:true, the partial text, and the reason", async () => {
+    const url = await startEngine("engine-truncated");
+    await stubAlive(url);
+    const response = await streamPost(
+      new Request("http://localhost/api/agent/stream", {
+        method: "POST",
+        headers: { "content-type": "application/json", Authorization: `Bearer ${CONTROL_TOKEN}` },
+        body: JSON.stringify({ messages: [{ role: "user", content: "verify this" }], tools: false }),
+      }),
+    );
+    const lines = (await response.text()).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    expect(lines.map((l) => l.message?.content ?? "").join("")).toBe("Verified partial answer.");
+    const terminal = lines[lines.length - 1];
+    expect(terminal.done).toBe(true);
+    expect(terminal.truncated).toBe(true);
+    expect(terminal.error?.message).toMatch(/model stalled/i);
+    expect(terminal.error?.retriable).toBe(true);
+  });
+
+  it("preserves an explicit non-retriable decision", async () => {
+    const url = await startEngine("engine-not-retriable");
+    await stubAlive(url);
+    const response = await streamPost(
+      new Request("http://localhost/api/agent/stream", {
+        method: "POST",
+        headers: { "content-type": "application/json", Authorization: `Bearer ${CONTROL_TOKEN}` },
+        body: JSON.stringify({ messages: [{ role: "user", content: "continue carefully" }], tools: false }),
+      }),
+    );
+    const lines = (await response.text()).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const terminal = lines[lines.length - 1];
+    expect(terminal.done).toBe(true);
+    expect(terminal.truncated).toBe(true);
+    expect(terminal.error?.retriable).toBe(false);
+  });
+});
+
+describe("shell-command approvals", () => {
+it("asks before a command and exposes only the validated prompt identity", async () => {
+    const url = await startEngine("approval");
+    await stubAlive(url);
+    const response = await streamPost(
+      new Request("http://localhost/api/agent/stream", {
+        method: "POST",
+        headers: { "content-type": "application/json", Authorization: `Bearer ${CONTROL_TOKEN}` },
+        body: JSON.stringify({
+          messages: [{ role: "user", content: "list files" }],
+          session: "session-42",
+          approval_ui: "aether-web-v1",
+        }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const lines = (await response.text()).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const approval = lines.find((l) => typeof l.approval === "object" && l.approval !== null) as {
+      approval: { id: string; session: string; engine: string; tool: string; command: string };
+    };
+    expect(approval.approval.command).toBe("ls -la");
+      expect(approval.approval.engine).toBe("a");
+      expect(lines.some((l) => l.approval_result?.approved === true)).toBe(true);
+  });
+
+  it("denies an unverifiable approval request without exposing its command", async () => {
+    const url = await startEngine("approval-invalid");
+    await stubAlive(url);
+    const response = await streamPost(
+      new Request("http://localhost/api/agent/stream", {
+        method: "POST",
+        headers: { "content-type": "application/json", Authorization: `Bearer ${CONTROL_TOKEN}` },
+        body: JSON.stringify({
+          messages: [{ role: "user", content: "delete files" }],
+          session: "session-42",
+          approval_ui: "aether-web-v1",
+        }),
+      }),
+    );
+    const lines = (await response.text()).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    expect(lines.some((l) => l.approval)).toBe(false);
+    expect(lines.some((l) => String(l.message?.thinking ?? "").includes("denied"))).toBe(true);
+    expect(JSON.stringify(lines)).not.toContain("rm -rf /");
+  });
+
+  it("fails closed when the approval UI capability is unavailable", async () => {
+    const url = await startEngine("approval");
+    await stubAlive(url);
+    const response = await streamPost(
+      new Request("http://localhost/api/agent/stream", {
+        method: "POST",
+        headers: { "content-type": "application/json", Authorization: `Bearer ${CONTROL_TOKEN}` },
+        body: JSON.stringify({
+          messages: [{ role: "user", content: "list files" }],
+          session: "session-42",
+          /* A client that does not advertise the channel must never be sent
+             an approval event; the proxy denies on its behalf. */
+        }),
+      }),
+    );
+    const lines = (await response.text()).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    expect(lines.some((l) => l.approval)).toBe(false);
+    expect(String(lines.map((l) => l.message?.thinking ?? "").join(""))).toMatch(/approval UI is available|denied/i);
+  });
+});
 describe("a dropped engine connection is never reported as a completed turn", () => {
   /* Reproduced against a fixture engine that destroys its socket. Before the
      fix, a stream that carried content and then died emitted `done: true` with

@@ -10,6 +10,7 @@ import type {
   AgentEvent,
   AttachmentMeta,
   ChatTurn,
+  CommandApproval,
   Conversation,
   Message,
   Project,
@@ -24,6 +25,7 @@ import { isModKey } from "@/lib/hooks";
 import { toast, truncate, uid } from "@/lib/utils";
 import { runEngineChat } from "@/providers/engine-chat";
 import { runByokChat } from "@/providers/byok-chat";
+import { controlAuthHeaders } from "@/lib/control-auth";
 import { ByokStore } from "@/storage/ByokStore";
 import {
   ConversationStore,
@@ -127,6 +129,9 @@ export function useAether(online: boolean) {
 
   const abortRef = useRef<AbortController | null>(null);
   const streamingIdRef = useRef<string | null>(null);
+  const commandApprovalsByMessageRef = useRef<Map<string, CommandApproval[]>>(new Map());
+  const activeCommandApprovalsRef = useRef<Map<string, CommandApproval>>(new Map());
+  const approvalMessageIdRef = useRef<Map<string, string>>(new Map());
   const runtimeRef = useRef<AgentRuntime | null>(null);
   const taskBufferRef = useRef("");
   const registryRef = useRef<ToolRegistry | null>(null);
@@ -205,6 +210,42 @@ export function useAether(online: boolean) {
     setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, ...patch } : m)));
   }, []);
 
+  const updateCommandApproval = useCallback(
+    (messageId: string, approval: CommandApproval) => {
+      const list = commandApprovalsByMessageRef.current.get(messageId);
+      if (list) {
+        const index = list.findIndex((item) => item.id === approval.id);
+        if (index >= 0) list[index] = approval;
+        else list.push(approval);
+        patchStreamingMessage(messageId, { commandApprovals: [...list] });
+      } else {
+        patchStreamingMessage(messageId, {
+          commandApprovals: [{ ...approval }],
+        });
+      }
+
+      /* If the stream already reached its terminal state, keep the decision in
+         the local conversation store too. During a live stream the final save
+         below captures the mutable per-message list. */
+      void ConversationStore.messagesOf(approval.session)
+        .then(async (stored) => {
+          const message = stored.find((item) => item.id === messageId);
+          if (!message) return;
+          const approvals = message.commandApprovals ?? [];
+          const index = approvals.findIndex((item) => item.id === approval.id);
+          if (index >= 0) approvals[index] = approval;
+          else approvals.push(approval);
+          await ConversationStore.saveMessage({
+            ...message,
+            commandApprovals: approvals,
+            updatedAt: Date.now(),
+          });
+        })
+        .catch(() => {});
+    },
+    [patchStreamingMessage],
+  );
+
   const runAgent = useCallback(
     async (conversationId: string, prompt: string) => {
       /* ContextManager: recent window + summary + memory + project context,
@@ -250,6 +291,8 @@ export function useAether(online: boolean) {
       abortRef.current = controller;
 
       const events: ToolEventRecord[] = [];
+      const commandApprovals: CommandApproval[] = [];
+      commandApprovalsByMessageRef.current.set(assistantId, commandApprovals);
       let sawDelta = false;
       let buffer = "";
       let thinkingBuffer = "";
@@ -269,6 +312,7 @@ export function useAether(online: boolean) {
           thinking: thinkingBuffer || undefined,
           statusText,
           events: [...latestEvents],
+          commandApprovals: [...commandApprovals],
         });
       };
       const scheduleFlush = () => {
@@ -307,6 +351,36 @@ export function useAether(online: boolean) {
           else events.push(record);
           latestEvents = events;
           scheduleFlush();
+        } else if (event.type === "command_approval") {
+          setRequestState("tool");
+          const record: CommandApproval = { ...event.approval, status: "pending", updatedAt: Date.now() };
+          const index = commandApprovals.findIndex((item) => item.id === record.id);
+          if (index >= 0) commandApprovals[index] = record;
+          else commandApprovals.push(record);
+          activeCommandApprovalsRef.current.set(record.id, record);
+          approvalMessageIdRef.current.set(record.id, assistantId);
+          statusText = "Waiting for your approval before running this shell command…";
+          updateCommandApproval(assistantId, record);
+          scheduleFlush();
+        } else if (event.type === "command_approval_waiting") {
+          if (activeCommandApprovalsRef.current.has(event.id)) {
+            statusText = "Still waiting for your decision. The command has not run.";
+            scheduleFlush();
+          }
+        } else if (event.type === "command_approval_result") {
+          const current = activeCommandApprovalsRef.current.get(event.id);
+          if (current) {
+            const resolved: CommandApproval = {
+              ...current,
+              status: event.approved ? "approved" : "denied",
+              requestedDecision: event.approved,
+              note: event.approved ? "Approved once; the engine confirmed the decision." : "Denied; the command was not executed.",
+            };
+            activeCommandApprovalsRef.current.set(event.id, resolved);
+            updateCommandApproval(approvalMessageIdRef.current.get(event.id) ?? assistantId, resolved);
+            statusText = event.approved ? "Command approved once; the engine is continuing…" : "Command denied; the engine is continuing…";
+            scheduleFlush();
+          }
         }
       };
 
@@ -368,6 +442,7 @@ export function useAether(online: boolean) {
               streaming,
               mode: "auto",
               instructions: current.systemPrompt,
+              sessionId: conversationId,
               onEvent,
             });
             outcome = {
@@ -400,7 +475,7 @@ export function useAether(online: boolean) {
       }
 
       /* Stopped before any text arrived → drop the empty stub entirely. */
-      if (outcome.status === "stopped" && outcome.text.trim() === "") {
+      if (outcome.status === "stopped" && outcome.text.trim() === "" && commandApprovals.length === 0) {
         setMessages((prev) => prev.filter((m) => m.id !== assistantId));
         return;
       }
@@ -415,6 +490,7 @@ export function useAether(online: boolean) {
         error: outcome.error,
         model: outcome.model,
         events,
+        commandApprovals: commandApprovals.length > 0 ? [...commandApprovals] : undefined,
         thinking: outcomeThinking || undefined,
         statusText: undefined,
         attachments: outcomeAttachments && outcomeAttachments.length > 0 ? outcomeAttachments : undefined,
@@ -427,6 +503,11 @@ export function useAether(online: boolean) {
 
       try {
         await ConversationStore.saveMessage(finalMessage);
+        /* Resolve/deny can race the first terminal write. Re-save the current
+           approval ledger so a decision arriving at the stream boundary is not lost. */
+        if (commandApprovals.length > 0) {
+          await ConversationStore.saveMessage({ ...finalMessage, commandApprovals: [...commandApprovals], updatedAt: Date.now() });
+        }
         await ConversationStore.touch(conversationId);
         setConversations(await ConversationStore.list());
         setStatsVersion((v) => v + 1);
@@ -441,8 +522,83 @@ export function useAether(online: boolean) {
       /* Rolling summaries keep long sessions usable. */
       void maybeRollSummary(conversationId, resolveAgentModel(onlineRef.current));
     },
-    [patchStreamingMessage],
+    [patchStreamingMessage, updateCommandApproval],
   );
+
+  const resolveCommandApproval = useCallback(
+    async (messageId: string, approval: CommandApproval, approved: boolean) => {
+      const current = activeCommandApprovalsRef.current.get(approval.id) ?? approval;
+      if (current.status === "approved" || current.status === "denied") return;
+      if (current.status === "resolving") return;
+      if (current.status === "uncertain" && current.requestedDecision !== approved) {
+        toast("The first decision could not be confirmed. Retry that same decision; it cannot be changed safely.", "danger");
+        return;
+      }
+
+      const resolving: CommandApproval = {
+        ...current,
+        status: "resolving",
+        requestedDecision: approved,
+        note: approved ? "Sending your one-time approval…" : "Sending your denial…",
+      };
+      activeCommandApprovalsRef.current.set(approval.id, resolving);
+      approvalMessageIdRef.current.set(approval.id, messageId);
+      updateCommandApproval(messageId, resolving);
+
+      try {
+        const auth = await controlAuthHeaders();
+        if (!auth.Authorization) {
+          throw new Error("No authenticated approval channel is available. The command remains unapproved.");
+        }
+        const response = await fetch("/api/agent/approval", {
+          method: "POST",
+          headers: { "content-type": "application/json", ...auth },
+          body: JSON.stringify({
+            id: current.id,
+            session: current.session,
+            engine: current.engine,
+            approved,
+          }),
+          cache: "no-store",
+          signal: AbortSignal.timeout(15_000),
+        });
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        if (!response.ok) throw new Error(body?.error ?? "The engine did not confirm the decision.");
+
+        const latest = activeCommandApprovalsRef.current.get(approval.id);
+        if (latest?.status === "approved" || latest?.status === "denied") return;
+        const resolved: CommandApproval = {
+          ...current,
+          status: approved ? "approved" : "denied",
+          requestedDecision: approved,
+          note: approved ? "Approved once; waiting for the engine to continue." : "Denied; the command was not approved.",
+        };
+        activeCommandApprovalsRef.current.set(approval.id, resolved);
+        updateCommandApproval(messageId, resolved);
+      } catch (error) {
+        const latest = activeCommandApprovalsRef.current.get(approval.id);
+        if (latest?.status === "approved" || latest?.status === "denied") return;
+        const uncertain: CommandApproval = {
+          ...current,
+          status: "uncertain",
+          requestedDecision: approved,
+          note: (error as Error)?.message ?? "The decision was not confirmed; the command remains unapproved.",
+        };
+        activeCommandApprovalsRef.current.set(approval.id, uncertain);
+        updateCommandApproval(messageId, uncertain);
+        toast(uncertain.note ?? "The command decision could not be confirmed.", "danger");
+      }
+    },
+    [updateCommandApproval],
+  );
+
+  const denyPendingCommandApprovals = useCallback((session?: string) => {
+    for (const approval of activeCommandApprovalsRef.current.values()) {
+      if (approval.status !== "pending" || (session && approval.session !== session)) continue;
+      const messageId = approvalMessageIdRef.current.get(approval.id);
+      if (messageId) void resolveCommandApproval(messageId, approval, false);
+    }
+  }, [resolveCommandApproval]);
 
   const send = useCallback(
     async (text: string, attachments: AttachmentMeta[]) => {
@@ -502,8 +658,11 @@ export function useAether(online: boolean) {
   );
 
   const stop = useCallback(() => {
+    /* Stop is a missing approval channel too: send a denial before tearing down
+       the stream, then abort. The notebook also defaults to denial on expiry. */
+    denyPendingCommandApprovals();
     abortRef.current?.abort();
-  }, []);
+  }, [denyPendingCommandApprovals]);
 
   const retry = useCallback(
     async (assistantMessageId: string) => {
@@ -776,6 +935,7 @@ export function useAether(online: boolean) {
   /* ---------------- conversation actions ---------------- */
 
   const newChat = useCallback(() => {
+    denyPendingCommandApprovals(activeIdRef.current ?? undefined);
     abortRef.current?.abort();
     abortRef.current = null;
     streamingIdRef.current = null;
@@ -786,17 +946,20 @@ export function useAether(online: boolean) {
     setAgentPhase("idle");
     setRequestState("idle");
     setLastError(null);
-  }, []);
+  }, [denyPendingCommandApprovals]);
 
   const openConversation = useCallback(
     (id: string) => {
-      if (streamingIdRef.current) abortRef.current?.abort();
+      if (streamingIdRef.current) {
+        denyPendingCommandApprovals(activeIdRef.current ?? undefined);
+        abortRef.current?.abort();
+      }
       setActiveId(id);
       setView("chat");
       setLastError(null);
       void loadMessages(id);
     },
-    [loadMessages],
+    [denyPendingCommandApprovals, loadMessages],
   );
 
   const renameConversation = useCallback(async (id: string, title: string) => {
@@ -809,7 +972,10 @@ export function useAether(online: boolean) {
   const deleteConversation = useCallback(
     async (id: string) => {
       try {
-        if (streamingIdRef.current && activeIdRef.current === id) abortRef.current?.abort();
+        if (streamingIdRef.current && activeIdRef.current === id) {
+          denyPendingCommandApprovals(id);
+          abortRef.current?.abort();
+        }
         await ConversationStore.remove(id);
         setConversations(await ConversationStore.list());
         setStatsVersion((v) => v + 1);
@@ -822,7 +988,7 @@ export function useAether(online: boolean) {
         toast("Delete failed.", "danger");
       }
     },
-    [],
+    [denyPendingCommandApprovals],
   );
 
   const clearMessages = useCallback(
@@ -888,6 +1054,7 @@ export function useAether(online: boolean) {
   const wipeData = useCallback(async () => {
     await settingsWriteQueue.current;
     settingsRevision.current += 1;
+    denyPendingCommandApprovals();
     abortRef.current?.abort();
     runtimeRef.current?.cancel();
     runtimeRef.current = null;
@@ -904,7 +1071,7 @@ export function useAether(online: boolean) {
     setLiveTask(null);
     setStatsVersion((v) => v + 1);
     toast("Workspace wiped", "ok");
-  }, []);
+  }, [denyPendingCommandApprovals]);
 
   /* ---------------- slash commands ---------------- */
 
@@ -1034,6 +1201,7 @@ export function useAether(online: boolean) {
     resumeTask,
     cancelTask,
     resolveApproval,
+    resolveCommandApproval,
     retryBoot: () => {
       setBooted(false);
       void boot();

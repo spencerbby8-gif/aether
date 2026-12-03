@@ -1,6 +1,6 @@
 "use client";
 
-import type { RuntimeSnapshot, RuntimeTask, StepState, TaskStatus } from "@/lib/types";
+import type { CommandApproval, RuntimeSnapshot, RuntimeTask, StepState, TaskStatus } from "@/lib/types";
 import { cn, timeAgo, truncate } from "@/lib/utils";
 import { Icon, type IconName } from "./icons";
 
@@ -131,6 +131,73 @@ export function ApprovalCard({
           Decline
         </button>
       </div>
+    </div>
+  );
+}
+
+/* ---------------- engine shell-command approval ---------------- */
+
+export function CommandApprovalCard({
+  approval,
+  onResolve,
+}: {
+  approval: CommandApproval;
+  onResolve: (approved: boolean) => void;
+}) {
+  const pending = approval.status === "pending";
+  const resolving = approval.status === "resolving";
+  const uncertain = approval.status === "uncertain";
+  const resolved = approval.status === "approved" || approval.status === "denied";
+
+  return (
+    <div className="mb-3 rounded-xl border border-warn-400/40 bg-warn-400/[0.07] px-3.5 py-3 anim-rise">
+      <div className="flex items-center gap-2 text-warn-400">
+        <Icon name="alert" size={13} />
+        <span className="text-[12px] font-semibold uppercase tracking-wide">
+          {resolved ? (approval.status === "approved" ? "Command approved once" : "Command denied") : "Shell command approval required"}
+        </span>
+      </div>
+      <p className="mt-1.5 text-[12px] leading-relaxed text-fog-300">
+        Nothing runs until you approve this exact command. Each shell command requires its own decision.
+      </p>
+      <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line-strong bg-ink-950/80 p-3 font-mono text-[12px] leading-relaxed text-fog-100">
+        {approval.command}
+      </pre>
+      {approval.note ? <p className="mt-2 text-[11.5px] text-fog-400">{approval.note}</p> : null}
+      {pending ? (
+        <div className="mt-2.5 flex gap-2">
+          <button
+            type="button"
+            onClick={() => onResolve(true)}
+            className="flex items-center gap-1.5 rounded-lg bg-ember-400 px-3 py-1.5 text-[12px] font-semibold text-ink-950 transition-colors hover:bg-ember-300"
+          >
+            <Icon name="check" size={12} strokeWidth={2.4} />
+            Approve once
+          </button>
+          <button
+            type="button"
+            onClick={() => onResolve(false)}
+            className="rounded-lg border border-line-strong px-3 py-1.5 text-[12px] font-medium text-fog-300 transition-colors hover:bg-ink-700"
+          >
+            Deny
+          </button>
+        </div>
+      ) : resolving ? (
+        <p className="mt-2.5 text-[12px] font-medium text-warn-300">Sending your decision…</p>
+      ) : uncertain && approval.requestedDecision !== undefined ? (
+        <button
+          type="button"
+          onClick={() => onResolve(approval.requestedDecision as boolean)}
+          className="mt-2.5 rounded-lg border border-warn-400/40 px-3 py-1.5 text-[12px] font-medium text-warn-300 transition-colors hover:bg-warn-400/10"
+        >
+          Retry {approval.requestedDecision ? "approval" : "denial"} delivery
+        </button>
+      ) : null}
+      {resolved ? (
+        <p className="mt-2.5 text-[11.5px] text-fog-400">
+          {approval.status === "approved" ? "This approval applies to this command only." : "The command was not approved."}
+        </p>
+      ) : null}
     </div>
   );
 }

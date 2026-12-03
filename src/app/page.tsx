@@ -193,6 +193,7 @@ export default function AetherWorkspace() {
                   onRetry={(id) => void aether.retry(id)}
                   conversationKey={aether.activeId ?? "new"}
                   onApprove={aether.resolveApproval}
+                  onResolveCommandApproval={aether.resolveCommandApproval}
                   liveTask={aether.liveTask}
                 />
               )}

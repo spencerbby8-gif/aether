@@ -33,6 +33,13 @@ describe("NDJSON stream decoding", () => {
     expect(lines).toHaveLength(3);
     expect(lines[2].done).toBe(true);
   });
+
+  it("flushes a final JSON record even when the stream closes without a newline", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const response = new Response(JSON.stringify({ done: true, truncated: true }));
+    for await (const line of readNdjson(response, new AbortController().signal)) lines.push(line);
+    expect(lines).toEqual([{ done: true, truncated: true }]);
+  });
 });
 
 describe("runEngineChat — real engine mapping", () => {
@@ -72,6 +79,107 @@ describe("runEngineChat — real engine mapping", () => {
     /* The request body never contains role:"system". */
     const sentBody = JSON.stringify({ messages: [{ role: "system", content: "x" }, { role: "user", content: "hi" }] });
     expect(sentBody).toContain("system"); // sanity of the fixture
+  });
+
+  it("automatically resumes a server-marked truncated stream and completes the same task", async () => {
+    const requests: Array<{ messages: Array<{ role: string; content: string }>; session?: string }> = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as (typeof requests)[number];
+      requests.push(body);
+      if (requests.length === 1) {
+        return ndjsonResponse([
+          { message: { content: "The verified work so far is" } },
+          {
+            done: true,
+            truncated: true,
+            error: { message: "The stream ended before the task was complete.", retriable: true },
+          },
+        ]);
+      }
+      return ndjsonResponse([
+        { message: { content: " complete." } },
+        { done: true },
+      ]);
+    }) as typeof fetch;
+
+    const events: AgentEvent[] = [];
+    const outcome = await runEngineChat({
+      turns: [{ role: "user", content: "Finish the multi-step task and verify it." }],
+      signal: new AbortController().signal,
+      streaming: true,
+      mode: "auto",
+      sessionId: "conversation-42",
+      onEvent: (event) => events.push(event),
+    });
+
+    expect(outcome.status).toBe("complete");
+    expect(outcome.text).toBe("The verified work so far is\n\n complete.");
+    expect(requests).toHaveLength(2);
+    expect(requests.map((request) => request.session)).toEqual(["conversation-42", "conversation-42"]);
+    expect(requests[1].messages).toContainEqual({
+      role: "assistant",
+      content: "The verified work so far is",
+    });
+    expect(requests[1].messages.at(-1)?.content).toMatch(/inspect the current files\/service state/i);
+    expect(events.some((event) => event.type === "status" && /continuing the same task automatically/i.test(event.text))).toBe(true);
+  });
+
+  it("does not automatically retry a truncated failure explicitly marked non-retriable", async () => {
+    let requests = 0;
+    globalThis.fetch = (async () => {
+      requests += 1;
+      return ndjsonResponse([
+        { message: { content: "A partial external operation completed." } },
+        {
+          done: true,
+          truncated: true,
+          error: { message: "The operation requires manual review.", retriable: false },
+        },
+      ]);
+    }) as unknown as typeof fetch;
+
+    const outcome = await runEngineChat({
+      turns: [{ role: "user", content: "Perform the external operation." }],
+      signal: new AbortController().signal,
+      streaming: true,
+      mode: "auto",
+      onEvent: () => {},
+    });
+
+    expect(requests).toBe(1);
+    expect(outcome.status).toBe("error");
+    expect(outcome.text).toContain("A partial external operation completed.");
+    expect(outcome.error).toMatch(/manual review/i);
+  });
+
+  it("caps automatic continuation at three retries and reports that the result is still incomplete", async () => {
+    let requests = 0;
+    globalThis.fetch = (async () => {
+      requests += 1;
+      return ndjsonResponse([
+        { message: { content: `Partial segment ${requests}.` } },
+        {
+          done: true,
+          truncated: true,
+          error: { message: "The engine connection dropped partway through.", retriable: true },
+        },
+      ]);
+    }) as unknown as typeof fetch;
+
+    const outcome = await runEngineChat({
+      turns: [{ role: "user", content: "Complete this task." }],
+      signal: new AbortController().signal,
+      streaming: true,
+      mode: "auto",
+      onEvent: () => {},
+    });
+
+    expect(requests).toBe(4); // initial attempt + at most three continuations
+    expect(outcome.status).toBe("error");
+    expect(outcome.text).toContain("Partial segment 1.");
+    expect(outcome.text).toContain("Partial segment 4.");
+    expect(outcome.error).toMatch(/after 3 automatic continuations/i);
+    expect(outcome.error).toMatch(/partial output was preserved/i);
   });
 
   it("stores generated artifacts (JPG/WAV) as workspace assets + attachments", async () => {
@@ -121,6 +229,47 @@ describe("runEngineChat — real engine mapping", () => {
     expect(outcome.status).toBe("stopped");
     expect(outcome.text).toContain("partial");
     expect(outcome.text).not.toContain("never arrives");
+  });
+
+  it("requests approval before shell commands and never auto-continues after an approval", async () => {
+    let requests = 0;
+    globalThis.fetch = (async () => {
+      requests += 1;
+      return ndjsonResponse([
+        { approval: { id: "b".repeat(32), session: "conversation-42", engine: "a", tool: "run_command", command: "pwd" } },
+        { message: { content: "Waiting for your approval." } },
+        {
+          done: true,
+          truncated: true,
+          error: {
+            message: "The stream ended after a shell-command approval was requested. Partial output was kept; automatic resume is disabled to avoid repeating side effects. Check the workspace, then continue manually.",
+            retriable: false,
+          },
+        },
+      ]);
+    }) as unknown as typeof fetch;
+
+    const events: AgentEvent[] = [];
+    const outcome = await runEngineChat({
+      turns: [{ role: "user", content: "run a shell command" }],
+      signal: new AbortController().signal,
+      streaming: true,
+      mode: "auto" as const,
+      sessionId: "conversation-42",
+      onEvent: (event) => events.push(event),
+    });
+
+    expect(requests).toBe(1);
+    const approval = events.find((event) => event.type === "command_approval");
+    expect(approval).toBeTruthy();
+    expect(approval).toMatchObject({
+      type: "command_approval",
+      approval: { command: "pwd", session: "conversation-42", engine: "a" },
+    });
+    expect(events.some((event) => event.type === "command_approval_waiting")).toBe(false);
+    expect(outcome.status).toBe("error");
+    expect(outcome.error).toMatch(/automatic resume is disabled/i);
+    expect(outcome.text).toContain("Waiting for your approval.");
   });
 
   it("surfaces engine unavailability as an honest error state", async () => {

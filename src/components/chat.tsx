@@ -1,12 +1,12 @@
 "use client";
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import type { AttachmentMeta, Conversation, Message, RuntimeTask } from "@/lib/types";
+import type { AttachmentMeta, CommandApproval, Conversation, Message, RuntimeTask } from "@/lib/types";
 import { cn, copyText, formatBytes, toast } from "@/lib/utils";
 import { AssetStore } from "@/storage/AssetStore";
 import { FileStore } from "@/storage";
 import { engineOff, engineWake, useEngineStatus } from "@/lib/engine-client";
-import { RuntimeEventView } from "./agent-ui";
+import { CommandApprovalCard, RuntimeEventView } from "./agent-ui";
 import { Icon, Logo } from "./icons";
 import { Markdown } from "./markdown";
 import { openLightbox } from "./media";
@@ -409,12 +409,13 @@ function ToolEvents({ message }: { message: Message }) {
 
 /* ---------------- messages ---------------- */
 
-const MessageItem = memo(function MessageItem({
+  const MessageItem = memo(function MessageItem({
   message,
   isLast,
   streaming,
   onRetry,
   onApprove,
+  onResolveCommandApproval,
   liveTask,
 }: {
   message: Message;
@@ -422,6 +423,7 @@ const MessageItem = memo(function MessageItem({
   streaming: boolean;
   onRetry: (id: string) => void;
   onApprove: (requestId: string, approved: boolean) => void;
+  onResolveCommandApproval: (messageId: string, approval: CommandApproval, approved: boolean) => void;
   liveTask: RuntimeTask | null;
 }) {
   if (message.role === "user") {
@@ -455,6 +457,19 @@ const MessageItem = memo(function MessageItem({
       </div>
       <div className="min-w-0 flex-1">
         <ToolEvents message={message} />
+
+        {message.commandApprovals
+          ? message.commandApprovals
+              .slice()
+              .sort((a, b) => b.updatedAt - a.updatedAt)
+              .map((approval) => (
+                <CommandApprovalCard
+                  key={approval.id}
+                  approval={approval}
+                  onResolve={(approved) => onResolveCommandApproval(message.id, approval, approved)}
+                />
+              ))
+          : null}
 
         {message.runtime ? (
           <RuntimeEventView snapshot={message.runtime} active={busy} task={runtimeTask} onApprove={onApprove} />
@@ -646,6 +661,7 @@ export function MessageList({
   onRetry,
   conversationKey,
   onApprove,
+  onResolveCommandApproval,
   liveTask,
 }: {
   messages: Message[];
@@ -653,6 +669,7 @@ export function MessageList({
   onRetry: (id: string) => void;
   conversationKey: string;
   onApprove: (requestId: string, approved: boolean) => void;
+  onResolveCommandApproval: (messageId: string, approval: CommandApproval, approved: boolean) => void;
   liveTask: RuntimeTask | null;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -682,6 +699,19 @@ export function MessageList({
   }, [onRetry]);
   const stableRetry = useCallback((id: string) => retryRef.current(id), []);
 
+  /* Command approval resolves are routed from Aether's top-level Agent, so
+     this stable callback reuses the current prop without forcing every row to
+     re-render while streaming. */
+  const commandApprovalRef = useRef(onResolveCommandApproval);
+  useEffect(() => {
+    commandApprovalRef.current = onResolveCommandApproval;
+  }, [onResolveCommandApproval]);
+  const stableResolveCommandApproval = useCallback(
+    (messageId: string, approval: CommandApproval, approved: boolean) =>
+      commandApprovalRef.current(messageId, approval, approved),
+    [],
+  );
+
   return (
     <div ref={containerRef} onScroll={handleScroll} className="h-full overflow-y-auto scroll-smooth">
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-7 px-4 pb-6 pt-6 sm:px-6 sm:pt-9">
@@ -693,6 +723,7 @@ export function MessageList({
             streaming={streaming}
             onRetry={stableRetry}
             onApprove={onApprove}
+            onResolveCommandApproval={stableResolveCommandApproval}
             liveTask={message.runtime && liveTask?.id === message.runtime.taskId ? liveTask : null}
           />
         ))}

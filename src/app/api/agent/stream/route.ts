@@ -12,10 +12,11 @@ import { ensureAliveHandler, type PublicResolveBody } from "@/server/engine/netl
 import type { EngineRouting } from "@/providers/engine-chat";
 import { requireControlAuth } from "@/server/auth";
 import { ENGINE_IDS } from "@/server/engine/contract";
+import { deliverEngineApproval, validEngineApprovalDecision, type EngineApprovalDecision } from "@/server/engine/command-approval";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-export const maxDuration = 900; // long-running generations
+export const maxDuration = 800; // Vercel Pro/Enterprise ceiling; approval waits need up to ten minutes
 
 /**
  * Real NDJSON chat against the engine.
@@ -159,12 +160,23 @@ export async function POST(request: Request) {
      serverless host this instance may be brand new and its module memory empty. */
   const engineManager = await getEngineManager();
 
-  let body: { messages?: unknown; engine?: string; session?: string };
+  let body: { messages?: unknown; engine?: string; session?: string; approval_ui?: unknown; auto_run_commands?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
     return Response.json({ ok: false, error: "Invalid JSON body." }, { status: 400 });
   }
+  if (
+    body.session !== undefined &&
+    (typeof body.session !== "string" || !/^[A-Za-z0-9._:@-]{1,128}$/.test(body.session))
+  ) {
+    return Response.json({ ok: false, error: "Invalid session id." }, { status: 400 });
+  }
+  const sessionId = typeof body.session === "string" && body.session ? body.session : "default";
+  /* The browser only gets a command-approval UI when it explicitly advertises
+     the versioned channel. Netlify's 60-second function ceiling cannot keep
+     the notebook's 10-minute approval wait alive, so that host fails closed. */
+  const approvalUiAvailable = body.approval_ui === "aether-web-v1" && process.env.NETLIFY !== "true";
   const messages = enrichMessages(sanitizeMessages(body.messages));
   if (messages.length === 0) {
     return Response.json({ ok: false, error: "No usable messages (system messages are never sent)." }, { status: 400 });
@@ -212,6 +224,19 @@ export async function POST(request: Request) {
 
     const base = engineUrl;
     const slot: EngineId = mode === "auto" ? engineManager.snapshot().active : mode;
+    const pendingApprovals = new Map<string, EngineApprovalDecision>();
+    let approvalOccurred = false;
+    const denyOutstandingApprovals = async () => {
+      const unresolved = [...pendingApprovals.values()];
+      pendingApprovals.clear();
+      await Promise.all(
+        unresolved.map((item) =>
+          deliverEngineApproval({ ...item, approved: false }).catch(() => {
+            /* Best effort: an already-dead engine must not block termination. */
+          }),
+        ),
+      );
+    };
 
     let base2 = base;
     let slot2 = slot;
@@ -230,7 +255,6 @@ export async function POST(request: Request) {
      * this, an engine that dies mid-task takes every file the task produced
      * with it, and "continue from the last verified step" is not possible.
      */
-    const sessionId = typeof body.session === "string" && body.session ? body.session : "default";
     let heldCheckpoint: ArrayBuffer | null = null;
     let checkpointInFlight = false;
     const pullCheckpoint = (engineUrl: string) => {
@@ -249,7 +273,13 @@ export async function POST(request: Request) {
     };
 
     const idleTimeoutMs = streamIdleTimeoutMs();
-    const totalTimeoutMs = streamTotalTimeoutMs();
+    /* The notebook waits up to 600 seconds for one explicit command decision
+       and emits a heartbeat every five seconds. Reserve that window plus room
+       to finish the turn, while staying inside Vercel's 800-second ceiling.
+       On Netlify approvalUiAvailable is false, so commands are denied instead. */
+    const totalTimeoutMs = approvalUiAvailable
+      ? Math.min(Math.max(streamTotalTimeoutMs(), 660_000), 780_000)
+      : streamTotalTimeoutMs();
     /* Server-side only; never sent to the browser. */
     const offKey = engineOffKey();
 
@@ -276,7 +306,12 @@ export async function POST(request: Request) {
               model: MODEL_NAME,
               messages,
               stream: true,
-              session: typeof body.session === "string" && body.session ? body.session : "default",
+              session: sessionId,
+              /* Never trust an omitted or client-supplied flag to mean consent.
+                 Web commands always pause in the notebook; if the approval UI
+                 is unavailable the proxy sends an explicit denial. */
+              auto_run_commands: false,
+              approval_ui: approvalUiAvailable,
             }),
             signal: guard.signal,
           });
@@ -341,9 +376,12 @@ export async function POST(request: Request) {
         for (const event of pendingEvents.splice(0)) send(event);
         /* Guarantee exactly one terminal event, then close. */
         let terminated = false;
-        const terminate = (line: unknown) => {
+        const terminate = async (line: unknown) => {
           if (terminated) return;
           terminated = true;
+          /* Losing the browser is not consent. Any prompt still pending at
+             stream termination is explicitly denied on a best-effort basis. */
+          await denyOutstandingApprovals();
           send(line);
           if (!closed) {
             closed = true;
@@ -375,22 +413,24 @@ export async function POST(request: Request) {
          * whether there was any: with content, the turn is reported as
          * truncated so the user can continue it; without, it is a plain failure.
          */
-        const endIncomplete = (why: string) => {
+        const endIncomplete = async (why: string) => {
           engineManager.reportFailure(slot2);
           if (!forwardedAny) {
-            terminate({
-              error: { message: why, retriable: true, engine: slot2 },
+            await terminate({
+              error: { message: why, retriable: !approvalOccurred, engine: slot2 },
             });
             return;
           }
-          terminate({
+          await terminate({
             done: true,
             truncated: true,
             error: {
               message:
-                "The engine connection dropped partway through, so this answer is incomplete. " +
-                "What arrived has been kept; ask to continue and it will pick up from here.",
-              retriable: true,
+                approvalOccurred
+                  ? "The stream ended after a shell-command approval was requested. Partial output was kept; automatic resume is disabled to avoid repeating side effects. Check the workspace, then continue manually."
+                  : "The engine connection dropped partway through, so this answer is incomplete. " +
+                    "What arrived has been kept; ask to continue and it will pick up from here.",
+              retriable: !approvalOccurred,
               engine: slot2,
             },
           });
@@ -404,6 +444,7 @@ export async function POST(request: Request) {
         /* Client cancelled (stop button / navigated away): tear down upstream
            so the engine sees the disconnect instead of generating into void. */
         const onClientAbort = () => {
+          void denyOutstandingApprovals();
           reader?.cancel(new Error("client cancelled")).catch(() => {});
         };
         request.signal.addEventListener("abort", onClientAbort, { once: true });
@@ -411,13 +452,132 @@ export async function POST(request: Request) {
         try {
           const response = await openChat();
           if (!response) {
-            terminate({ done: true, cancelled: true });
+            await terminate({ done: true, cancelled: true });
             return;
           }
           reader = response.body!.getReader();
           const decoder = new TextDecoder();
           let buffer = "";
           let sawDone = false;
+          let sawTruncated = false;
+          let terminalErrorMessage: string | undefined;
+          let terminalRetriable: boolean | undefined;
+          const forwardLine = async (rawLine: string): Promise<void> => {
+            const trimmed = rawLine.trim();
+            if (!trimmed) return;
+            let parsed: {
+              message?: { content?: string; thinking?: string };
+              done?: boolean;
+              truncated?: boolean;
+              error?: string | { message?: string; retriable?: boolean };
+              tool_result?: unknown;
+              approval?: { id?: string; session?: string; tool?: string; command?: string; waiting?: boolean };
+              approval_result?: { id?: string; approved?: boolean };
+            };
+            try {
+              parsed = JSON.parse(trimmed);
+            } catch {
+              return; // tolerate malformed keep-alive/partial lines
+            }
+
+            const approval = parsed.approval;
+            if (approval) {
+              const id = typeof approval.id === "string" ? approval.id : "";
+              const sessionMatches = approval.session === undefined || approval.session === sessionId;
+              if (approval.waiting === true) {
+                if (id && pendingApprovals.has(id)) send({ approval_waiting: { id } });
+                return;
+              }
+
+              const denial: EngineApprovalDecision = { id, session: sessionId, engine: slot2, approved: false };
+              const validIdentity = validEngineApprovalDecision(denial);
+              const command = typeof approval.command === "string" ? approval.command.slice(0, 12_000) : "";
+              if (!validIdentity || !sessionMatches || approval.tool !== "run_command" || !command.trim()) {
+                approvalOccurred = true;
+                if (validIdentity) {
+                  pendingApprovals.set(id, denial);
+                  const delivered = await deliverEngineApproval(denial);
+                  if (delivered.ok) pendingApprovals.delete(id);
+                }
+                send({ message: { role: "assistant", thinking: "A shell-command approval request could not be verified and was denied." } });
+                return;
+              }
+
+              approvalOccurred = true;
+              if (pendingApprovals.has(id)) return;
+              pendingApprovals.set(id, denial);
+              if (!approvalUiAvailable) {
+                const delivered = await deliverEngineApproval(denial);
+                send({
+                  message: {
+                    role: "assistant",
+                    thinking: delivered.ok
+                      ? "run_command denied because no approval UI is available."
+                      : "No approval UI is available; run_command remains blocked and will expire denied.",
+                  },
+                });
+                if (delivered.ok) pendingApprovals.delete(id);
+                return;
+              }
+              send({
+                approval: {
+                  id,
+                  session: sessionId,
+                  engine: slot2,
+                  tool: "run_command",
+                  command,
+                },
+              });
+              return;
+            }
+
+            const approvalResult = parsed.approval_result;
+            if (
+              approvalResult &&
+              typeof approvalResult.id === "string" &&
+              typeof approvalResult.approved === "boolean" &&
+              pendingApprovals.has(approvalResult.id)
+            ) {
+              pendingApprovals.delete(approvalResult.id);
+              send({ approval_result: { id: approvalResult.id, approved: approvalResult.approved } });
+            }
+
+            if (parsed.error) {
+              const detail = typeof parsed.error === "string" ? parsed.error : parsed.error.message;
+              if (typeof parsed.error === "object" && typeof parsed.error.retriable === "boolean") {
+                terminalRetriable = parsed.error.retriable;
+              }
+              if (detail) {
+                terminalErrorMessage = detail;
+                send({ error: { message: detail, engine: slot2 } });
+              }
+              if (parsed.truncated === true) {
+                sawTruncated = true;
+                send({ truncated: true });
+              }
+              if (parsed.done === true) sawDone = true;
+              return;
+            }
+            if (parsed.truncated === true) {
+              sawTruncated = true;
+              send({ truncated: true });
+            }
+            const message = parsed.message;
+            if (message?.thinking) {
+              send({ message: { role: "assistant", thinking: String(message.thinking) } });
+              forwardedAny = true;
+            }
+            if (message?.content) {
+              send({ message: { role: "assistant", content: message.content } });
+              forwardedAny = true;
+            }
+            /* A tool result marks a completed step, which is exactly when the
+               engine has just written a fresh checkpoint. */
+            if (parsed.tool_result) {
+              pullCheckpoint(base2);
+            }
+            if (parsed.done === true) sawDone = true;
+          };
 
           while (true) {
             let chunk: { done: boolean; value: Uint8Array | undefined };
@@ -448,56 +608,57 @@ export async function POST(request: Request) {
             const lines = buffer.split("\n");
             buffer = lines.pop() ?? "";
             for (const line of lines) {
-              const trimmed = line.trim();
-              if (!trimmed) continue;
-              let parsed: {
-                message?: { content?: string; thinking?: string };
-                done?: boolean;
-                error?: string;
-                tool_result?: unknown;
-              };
-              try {
-                parsed = JSON.parse(trimmed);
-              } catch {
-                continue; // tolerate keep-alive/partial lines
-              }
-              if (parsed.error) {
-                send({ error: { message: parsed.error, engine: slot2 } });
-                continue;
-              }
-              const message = parsed.message;
-              if (message?.thinking) {
-                send({ message: { role: "assistant", thinking: String(message.thinking) } });
-                forwardedAny = true;
-              }
-              if (message?.content) {
-                send({ message: { role: "assistant", content: message.content } });
-                forwardedAny = true;
-              }
-              /* A tool result marks a completed step, which is exactly when the
-                 engine has just written a fresh checkpoint. */
-              if (parsed.tool_result) {
-                pullCheckpoint(base2);
-              }
-              if (parsed.done === true) {
-                sawDone = true;
-                break;
-              }
+              await forwardLine(line);
+              if (sawDone) break;
             }
             if (sawDone) break;
           }
 
+          /* Unlike a line-delimited complete record, a final NDJSON record is
+             still valid without a trailing newline. Flush it before deciding
+             the upstream stream was incomplete. */
+          buffer += decoder.decode();
+          if (!sawDone && !request.signal.aborted && buffer.trim()) await forwardLine(buffer);
+
           if (!sawDone && !request.signal.aborted) {
+            if (sawTruncated) {
+              await terminate({
+                done: true,
+                truncated: true,
+                error: {
+                  message: approvalOccurred
+                    ? "The stream ended after a shell-command approval was requested. Partial output was kept; automatic resume is disabled to avoid repeating side effects. Check the workspace, then continue manually."
+                    : terminalErrorMessage ?? "The engine marked this task incomplete.",
+                  retriable: approvalOccurred ? false : terminalRetriable ?? true,
+                  engine: slot2,
+                },
+              });
+              return;
+            }
             endIncomplete("The engine returned no content.");
             return;
           }
-          terminate({ done: true });
+          await terminate({
+            done: true,
+            ...(sawTruncated ? { truncated: true } : {}),
+            ...(sawTruncated && terminalErrorMessage
+              ? {
+                  error: {
+                    message: approvalOccurred
+                      ? "The stream ended after a shell-command approval was requested. Partial output was kept; automatic resume is disabled to avoid repeating side effects. Check the workspace, then continue manually."
+                      : terminalErrorMessage,
+                    retriable: approvalOccurred ? false : terminalRetriable ?? true,
+                    engine: slot2,
+                  },
+                }
+              : {}),
+          });
         } catch (error) {
           if (request.signal.aborted) {
-            terminate({ done: true, cancelled: true });
+            await terminate({ done: true, cancelled: true });
             return;
           }
-          terminate({
+          await terminate({
             error: {
               message: allowFailover
                 ? ((error as Error)?.message ?? "Stream failed.")
@@ -513,6 +674,7 @@ export async function POST(request: Request) {
         }
       },
       cancel() {
+        denyOutstandingApprovals();
         release();
       },
     });

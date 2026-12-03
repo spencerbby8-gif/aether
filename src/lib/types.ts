@@ -135,6 +135,24 @@ export interface ChatTurn {
   content: string;
 }
 
+export type EngineSlot = Exclude<ProviderId, "auto">;
+export type CommandApprovalStatus = "pending" | "resolving" | "approved" | "denied" | "uncertain";
+
+/** One exact shell command waiting for an explicit, one-time user decision. */
+export interface CommandApproval {
+  id: string;
+  session: string;
+  engine: EngineSlot;
+  tool: "run_command";
+  command: string;
+  status: CommandApprovalStatus;
+  /** Local receipt order; older approvals stay below newer decisions. */
+  updatedAt: number;
+  /** If delivery was ambiguous, only retry this same decision; never switch it. */
+  requestedDecision?: boolean;
+  note?: string;
+}
+
 /**
  * Streaming protocol between agent providers and the UI.
  * Phase 2 extends it with runtime lifecycle events — the remote agent
@@ -146,6 +164,9 @@ export type AgentEvent =
   | { type: "delta"; text: string }
   | { type: "thinking"; text: string }
   | { type: "tool"; id: string; name: string; state: "running" | "done" | "error"; detail?: string }
+  | { type: "command_approval"; approval: Omit<CommandApproval, "status" | "requestedDecision" | "note"> }
+  | { type: "command_approval_waiting"; id: string }
+  | { type: "command_approval_result"; id: string; approved: boolean }
   | { type: "error"; message: string }
   | { type: "done"; model?: string }
   /* ---- Phase 2: AgentRuntime lifecycle ---- */
@@ -388,6 +409,8 @@ export interface Message {
   updatedAt: number;
   attachments?: AttachmentMeta[];
   events?: ToolEventRecord[];
+  /** Exact shell commands requested by the engine and their one-time decisions. */
+  commandApprovals?: CommandApproval[];
   error?: string;
   model?: string;
   runtime?: RuntimeSnapshot;
