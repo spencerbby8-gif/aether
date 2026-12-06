@@ -1,0 +1,221 @@
+/* Aether runtime animations — rebuilt from video evidence (ANIMATION-SPEC.md).
+   Every value below is measured from Record_2026-11-28-23-34-45 frames. */
+:root {
+  --canvas: #FBFAF8;
+  --surface: #EFEAE6;
+  --chip: #F4F0EC;
+  --ink: #2F2E2C;
+  --ink-2: #55504D;
+  --muted: #A5A4A2;
+  --hairline: #E4E0DA;
+  --dot: #1F1D1B;
+  --green: #3ECF8E;
+  --white: #FFFFFF;
+  --mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  --sans: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --hand: "Segoe Script", "Bradley Hand", "Comic Sans MS", cursive;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------- chrome (matches the reference frame layout) ---------- */
+.browser-bar {
+  display: flex; align-items: center; gap: 14px;
+  padding: 18px 22px 10px;
+}
+.browser-bar .mark {
+  width: 30px; height: 30px; border: 1.6px solid var(--ink); border-radius: 9px;
+  display: flex; align-items: center; justify-content: center;
+}
+.browser-bar h1 {
+  font-family: var(--hand); font-size: 21px; font-weight: 600; letter-spacing: .2px;
+  flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.icon-btn {
+  border: none; background: none; cursor: pointer; color: var(--ink);
+  display: flex; align-items: center; justify-content: center; padding: 4px;
+}
+.chat-title-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 22px 14px;
+}
+.chat-title-row .title {
+  flex: 1; text-align: center; color: var(--ink-2); font-size: 17px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* ---------- transcript ---------- */
+#transcript {
+  height: calc(100vh - 320px);
+  min-height: 380px;
+  overflow-y: auto;
+  padding: 4px 22px 26px;
+  scroll-behavior: smooth;
+  position: relative;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 48px, #000 calc(100% - 48px), transparent 100%);
+          mask-image: linear-gradient(to bottom, transparent 0, #000 48px, #000 calc(100% - 48px), transparent 100%);
+}
+
+.user-card {
+  background: var(--surface);
+  border-radius: 24px;
+  padding: 26px 28px;
+  font-size: 21px; line-height: 1.55; color: var(--ink-2);
+  margin: 10px 0 8px 12%;
+}
+.user-card p { margin: 12px 0; }
+.user-card li { margin: 10px 0 10px 24px; }
+
+.block-tools {
+  display: flex; justify-content: flex-end; gap: 10px;
+  margin: 2px 2px 18px 0;
+}
+
+/* ---------- thinking / reasoning stream ---------- */
+.think { margin: 6px 0 22px; }
+.think-head {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 17px; color: var(--muted); margin: 4px 0 10px;
+}
+.think-head.done { color: var(--ink); }
+.think-head svg { width: 23px; height: 23px; }
+.think-body {
+  font-family: var(--mono);
+  font-size: 15.5px; line-height: 28px;
+  color: var(--ink);
+  padding-left: 12px; margin-left: 4px;
+  border-left: 1px solid var(--hairline);
+  white-space: pre-wrap; word-break: break-word;
+}
+.think-body .bullet-para { padding-left: 22px; text-indent: -22px; }
+.think-body .bullet-para::before { content: "•  "; }
+.think-body b, .answer b { font-weight: 700; }
+.think-body .code, .answer .code {
+  font-family: var(--mono); font-size: .82em;
+  background: var(--chip); border-radius: 5px; padding: 1px 6px;
+}
+/* the fresh tail sits at reduced opacity until pushed up (measured 40–55%) */
+.tail-soft { opacity: .45; transition: opacity .25s linear; }
+
+/* pulsing stream-tail dot — 17↔23 px (1.33×), ~0.9 s ease-in-out loop (measured) */
+.stream-dot {
+  width: 19px; height: 19px; border-radius: 50%;
+  background: var(--dot);
+  margin: 14px 0 6px 2px;
+  animation: dotPulse .9s ease-in-out infinite;
+}
+@keyframes dotPulse {
+  0%, 100% { transform: scale(1); }
+  50%      { transform: scale(1.33); }
+}
+
+/* ---------- answer text stream ---------- */
+.answer {
+  font-size: 22px; line-height: 1.38; color: var(--ink);
+  margin: 10px 0 18px;
+}
+.answer .para { margin: 0 0 6px; }
+
+/* ---------- tool rows (loading → loaded → running → done) ---------- */
+.tool-rows { margin: 8px 0 6px; }
+.tool-row {
+  display: flex; align-items: center; gap: 12px;
+  font-size: 19px; padding: 8px 0; cursor: default;
+}
+.tool-row.nested { padding-left: 48px; font-size: 18px; }
+.tool-row .glyph { width: 26px; height: 26px; flex: none; display: flex; align-items: center; }
+.tool-row .glyph svg { width: 24px; height: 24px; }
+.tool-row .chev { color: var(--ink-2); width: 16px; flex: none; transition: transform .25s; font-size: 14px; }
+.tool-row.open .chev { transform: rotate(180deg); }
+.tool-row .label { flex: none; }
+.tool-row .meta { color: var(--muted); font-size: 15px; }
+.tool-row .grow { flex: 1; }
+.tool-row .dur  { color: var(--muted); font-size: 15px; }
+/* loading skeleton = muted label (measured) */
+.tool-row.loading .label, .tool-row.running .label { color: var(--muted); }
+.tool-row.done .label { color: var(--ink); }
+.tool-row .label b { font-weight: 700; }
+.tool-row .bolt { color: var(--green); }
+
+/* ---------- COMMAND card (code running) ---------- */
+.cmd-card {
+  border: 1px solid var(--hairline); border-radius: 10px;
+  margin: 8px 0 10px 76px; background: var(--white);
+  position: relative; overflow: hidden;
+}
+.cmd-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 16px 6px;
+}
+.cmd-head .k {
+  font-size: 12px; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--muted);
+}
+.cmd-body {
+  font-family: var(--mono); font-size: 15px; line-height: 1.62;
+  color: var(--ink); padding: 6px 16px 14px;
+  max-height: 300px; overflow-y: auto; white-space: pre-wrap; word-break: break-word;
+}
+.cmd-body .prompt { color: var(--ink-2); }
+.scroll-pill {
+  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
+  background: var(--white); color: var(--ink);
+  border: none; border-radius: 14px; box-shadow: 0 2px 10px rgba(0,0,0,.14);
+  width: 56px; height: 34px; display: none; align-items: center; justify-content: center;
+  cursor: pointer; font-size: 17px;
+}
+.scroll-pill.show { display: flex; }
+
+/* ---------- composer ---------- */
+.composer {
+  margin: 0 16px 12px;
+  background: var(--white); border: 1px solid var(--hairline);
+  border-radius: 22px; padding: 16px 18px 12px;
+}
+.composer .row1 { display: flex; align-items: center; gap: 12px; }
+.composer .field {
+  flex: 1; border: none; outline: none; background: none;
+  font-size: 18px; color: var(--ink); font-family: var(--sans);
+}
+.composer .field::placeholder { color: var(--muted); }
+/* while the run is active the send button becomes the dark rounded stop square
+   (measured ≈28 px, radius ≈8 px) */
+.send-btn {
+  width: 30px; height: 30px; border: none; cursor: pointer;
+  border-radius: 8px; background: var(--ink);
+  display: flex; align-items: center; justify-content: center;
+}
+.send-btn.idle { background: #4C7BE8; border-radius: 10px; }
+.stop-glyph { width: 11px; height: 11px; border-radius: 2.5px; background: var(--white); }
+.send-glyph {
+  width: 0; height: 0; border-left: 12px solid var(--white);
+  border-top: 7px solid transparent; border-bottom: 7px solid transparent;
+  margin-left: 3px;
+}
+.composer .row2 {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-top: 12px; color: var(--ink); font-size: 16px;
+}
+.composer .row2 .chip-btn {
+  display: flex; align-items: center; gap: 8px; color: var(--ink);
+  background: none; border: none; font-size: 16px; cursor: pointer; font-family: var(--sans);
+}
+
+/* ---------- demo controls (not part of the app chrome) ---------- */
+.demo-bar {
+  display: flex; gap: 10px; align-items: center; justify-content: center;
+  padding: 8px 0 16px;
+}
+.demo-bar button {
+  font-family: var(--sans); font-size: 13px; cursor: pointer;
+  border: 1px solid var(--hairline); background: var(--white); color: var(--ink);
+  border-radius: 10px; padding: 6px 14px;
+}
+.demo-bar button.active { background: var(--ink); color: var(--white); border-color: var(--ink); }

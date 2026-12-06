@@ -268,5 +268,16 @@
     "aliases": [
       "aether-ui-evidence-run7/android/app/build/outputs/apk/debug/app-debug.apk"
     ]
+  },
+  {
+    "path": "apk/aether-3.1.0-debug.apk",
+    "name": "aether--apk--aether-3.1.0-debug.apk",
+    "sha256": "4daaad43f50ec5bbb97bce23f2607c96a0febea787e585c8d3fc392602f70658",
+    "size": 11276084,
+    "aliases": [
+      "aether-v10-debug.apk",
+      "apk/aether-3.1.0-debug.apk"
+    ],
+    "note": "versionName 3.1.0-debug, versionCode 49. Basel run view (assets/runview) + RFC 8707 resourceFor() Vercel fix. Real-model UI test PASS = GitHub Actions run 47690830910. Owner explicitly authorized committing the APK binary despite .gitignore (2026-12)."
   }
 ]

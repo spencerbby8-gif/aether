@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aether — Runtime Animations (Aether design system)</title>
+<link rel="stylesheet" href="aether-theme.css">
+<style>
+/* ============================================================
+   v3 ANIMATION-LAYER ADDITIONS (engine behaviors only —
+   the Aether chrome / type bar / UI is unchanged).
+   ============================================================ */
+.run-wrap { position: relative; }
+
+/* NOW bar — everything the model is doing, while it's doing it */
+.now-bar {
+  display: flex; align-items: center; gap: 10px;
+  margin: 2px 18px 0; padding: 9px 14px;
+  background: var(--a-card); border-radius: 14px;
+  position: relative; overflow: hidden;
+}
+.now-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--a-green); flex: none; }
+.now-bar.active .now-dot { animation: dotPulse 1.2s ease-in-out infinite; background: var(--a-accent); }
+.now-text {
+  font-family: var(--a-sans); font-size: 13px; color: var(--a-ink-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.now-step {
+  margin-left: auto; flex: none;
+  font-family: var(--a-mono); font-size: 11px; color: var(--a-muted);
+}
+.now-shine {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 34%;
+  background: linear-gradient(90deg, transparent, rgba(111,168,255,.13), transparent);
+  transform: translateX(-120%); pointer-events: none;
+}
+.now-bar.active .now-shine { animation: shine 1.7s linear infinite; }
+@keyframes shine { to { transform: translateX(330%); } }
+
+/* transcript height compensates for the NOW bar (chrome untouched) */
+#transcript { height: calc(100vh - 432px); scroll-behavior: auto; }
+
+/* Jump-to-live pill (auto-follow control) */
+.live-pill {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+  background: var(--a-chip); color: var(--a-ink); border: none;
+  border-radius: 16px; padding: 8px 18px;
+  font-family: var(--a-sans); font-size: 13px;
+  box-shadow: 0 2px 12px rgba(0,0,0,.5); cursor: pointer; z-index: 5;
+}
+.live-pill.hidden { display: none; }
+
+/* faded-tail streaming (fresh lines solidify as they move up) */
+.think-body .ln, .answer .para { transition: opacity .4s linear; }
+.think-body .t2, .answer .t2 { opacity: .62; }
+.think-body .t3, .answer .t3 { opacity: .82; }
+
+/* stream end: tail dot stops (thought closed / file packed) */
+.stream-dot.gone { opacity: 0; transform: scale(.5); transition: opacity .5s, transform .5s; }
+
+/* packed file card — the file name sits ON TOP of the packed content */
+.file-card {
+  border: 1px solid var(--a-hairline); border-radius: 12px;
+  margin: 8px 0; background: var(--a-input); overflow: hidden;
+}
+.file-head {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 16px; cursor: pointer; user-select: none;
+}
+.file-head .file-name { font-family: var(--a-mono); font-size: 13px; color: var(--a-ink); }
+.file-head .file-meta { font-family: var(--a-sans); font-size: 11px; color: var(--a-muted); }
+.file-head .grow { flex: 1; }
+.file-head .chev { color: var(--a-muted); display: flex; transition: transform .25s; }
+.file-card.open .file-head .chev { transform: rotate(180deg); }
+.file-card .file-body { padding: 2px 16px 10px; }
+.file-card.packed:not(.open) .file-body {
+  display: none; /* v3.6 — truly FOLDED after writing; tap the name bar to expand */
+}
+.file-card.open .file-body { max-height: 420px; overflow-y: auto; }
+
+/* reading files — eye task + ✓-marked list (loads upward like thinking) */
+.read-list .rd-line { display: flex; align-items: baseline; gap: 8px; }
+.read-list .rd-ok {
+  color: var(--a-green); font-family: var(--a-sans);
+  font-size: 12px; font-weight: 700; flex: none;
+}
+.read-list .rd-eye {
+  display: inline-flex; flex: none;
+  animation: dotPulse .9s ease-in-out infinite;
+}
+.read-list .rd-path {
+  font-family: var(--a-mono); color: var(--a-ink-2); word-break: break-all;
+}
+
+/* command session lines: prompts ink, separators small caps, outputs muted */
+.cmd-body .cl.in { color: var(--a-ink); }
+.cmd-body .cl.out { color: var(--a-muted); }
+.cmd-body .cl.sep {
+  color: var(--a-muted); font-family: var(--a-sans);
+  font-size: 10.5px; letter-spacing: .08em; margin: 8px 0 2px;
+}
+
+/* heads-up checkpoints — written separately, stay OPEN (user may collapse) */
+.heads-up {
+  display: flex; align-items: flex-start; gap: 10px;
+  margin: 12px 0 6px; padding: 12px 16px;
+  background: var(--a-accent-soft); border-left: 3px solid var(--a-accent);
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px rgba(111, 168, 255, .12); /* own banner, never part of the file card */
+}
+.heads-up .hu-chip {
+  font-family: var(--a-sans); font-size: 10px; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--a-accent);
+  flex: none; margin-top: 4px;
+}
+.heads-up .hu-text {
+  flex: 1; font-family: var(--a-hand); font-size: 15px;
+  line-height: 1.5; color: var(--a-ink);
+}
+.heads-up .hu-chev {
+  background: none; border: none; cursor: pointer;
+  color: var(--a-muted); display: flex; flex: none;
+  transition: transform .25s;
+}
+.heads-up.collapsed .hu-text { display: none; }
+.heads-up.collapsed .hu-chev { transform: rotate(-90deg); }
+
+/* total task summary — full + structured, always visible, NEVER collapsible.
+   v3.5: NOT a banner — written in the ground of Aether: bare content on the
+   canvas with hand-underlined headings like the chat screen sections. */
+.summary-block { margin: 20px 2px 10px; }
+.summary-block .sum-head {
+  display: flex; align-items: center; gap: 10px; margin-bottom: 12px;
+}
+.summary-block .sum-title {
+  font-family: var(--a-hand); font-size: 24px; color: var(--a-ink);
+  text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 1.5px;
+}
+.summary-block .sum-sec { margin: 15px 0; animation: fadeUp .4s ease both; }
+.summary-block .sum-sec h4 {
+  font-family: var(--a-hand); font-size: 17px;
+  color: var(--a-accent); margin-bottom: 6px;
+  text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1.2px;
+}
+.summary-block .sum-body {
+  margin: 0; font-family: var(--a-hand);
+  font-size: 18px; line-height: 1.62; color: var(--a-ink-2);
+}
+.summary-block .sum-body .bullet-para { padding-left: 22px; text-indent: -22px; margin: 4px 0; }
+.summary-block .sum-body .bullet-para::before { content: "•  "; color: var(--a-muted); }
+/* ---- error handling + retry (v3.6) — every failure has visible UI ---- */
+/* tool row error state + inline message with the "Try again" affordance */
+.tool-row.err .meta { color: var(--a-red); }
+.tool-row.err .label { color: var(--a-red); }
+.tool-row.err .glyph { filter: grayscale(1) brightness(1.6); opacity: .55; }
+.err-msg {
+  display: flex; align-items: baseline; gap: 10px;
+  margin: 2px 8px 8px; padding: 8px 12px;
+  background: rgba(229, 100, 108, .10); border-left: 3px solid var(--a-red);
+  border-radius: 10px;
+}
+.err-msg .em-text { flex: 1; font-family: var(--a-mono); font-size: 12.5px; color: var(--a-red); }
+.err-msg .em-retry {
+  font-family: var(--a-sans); font-size: 13px; color: var(--a-accent);
+  flex: none; cursor: pointer;
+}
+/* connector rejection banner — mirrors Aether's "Provider error: …" + "Try again" */
+.err-banner {
+  margin: 10px 2px 6px; padding: 14px 18px 12px;
+  background: var(--a-card); border: 1px solid rgba(229, 100, 108, .35);
+  border-radius: 16px;
+}
+.err-banner .eb-title {
+  font-family: var(--a-hand); font-size: 16px; color: var(--a-red);
+}
+.err-banner .eb-detail {
+  margin-top: 4px; font-family: var(--a-mono); font-size: 12.5px; color: var(--a-muted);
+}
+.err-banner .eb-retry {
+  margin-top: 8px; font-family: var(--a-sans); font-size: 14px;
+  color: var(--a-accent); cursor: pointer;
+}
+.err-banner.retrying { border-color: rgba(111, 168, 255, .4); }
+.err-banner.retrying .eb-title { color: var(--a-ink-2); }
+.err-banner.retrying .eb-retry { color: var(--a-accent); animation: dotPulse .9s ease-in-out infinite; }
+.err-banner.done { border-color: rgba(62, 207, 142, .4); }
+.err-banner.done .eb-title { color: var(--a-green); }
+.err-banner.done .eb-retry { display: none; }
+/* failed command output + command-card badges */
+.cmd-body .cl.err { color: var(--a-red); }
+.cmd-head .c-badge {
+  font-family: var(--a-sans); font-size: 10px; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--a-accent);
+  border: 1px solid rgba(111, 168, 255, .4); border-radius: 999px;
+  padding: 2px 8px;
+}
+.cmd-head .c-badge.err { color: var(--a-red); border-color: rgba(229, 100, 108, .5); }
+.cmd-head .c-badge.ok { color: var(--a-green); border-color: rgba(62, 207, 142, .5); }
+.cmd-card.failed { border-color: rgba(229, 100, 108, .35); }
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* expandable tool rows: the ▾ opens web-search URLs / COMMAND / detail */
+.tool-row.toggle { cursor: pointer; }
+.row-kids { display: none; }
+.tool-item.open > .row-kids { display: block; }
+.tool-item.open > .tool-row .chev { transform: rotate(180deg); }
+.row-detail {
+  font-family: var(--a-sans); font-size: 12.5px; color: var(--a-muted);
+  margin: 2px 0 8px 42px;
+}
+
+/* live web-search list (any number of searches, with URLs) */
+.search-list { margin: 2px 0 10px 42px; }
+.search-item {
+  display: flex; align-items: flex-start; gap: 10px;
+  background: var(--a-input); border: 1px solid var(--a-hairline);
+  border-radius: 10px; padding: 8px 12px; margin: 6px 42px 6px 0;
+}
+.search-item .s-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--a-green); margin-top: 6px; flex: none;
+}
+.search-item.pending .s-dot {
+  background: var(--a-accent); animation: dotPulse .9s ease-in-out infinite;
+}
+.search-item .s-text { flex: 1; min-width: 0; }
+.search-item .s-query { font-family: var(--a-sans); font-size: 13.5px; color: var(--a-ink); }
+.search-item .s-url {
+  font-family: var(--a-mono); font-size: 11.5px; margin-top: 2px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.search-item .s-url a { color: var(--a-accent); text-decoration: none; }
+.search-item .s-url a:hover { text-decoration: underline; }
+.search-item .s-status {
+  font-family: var(--a-sans); font-size: 11px; color: var(--a-muted);
+  flex: none; margin-top: 3px;
+}
+.search-item.pending .s-status { color: var(--a-accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .now-shine { display: none; }
+  .sum-sec { animation: none; }
+  .read-list .rd-eye { animation: none; }
+}
+</style>
+</head>
+<body>
+
+<div class="aether-head">
+  <button class="round-btn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <div class="brand">
+    <div class="name">Aether</div>
+    <div class="sub">Your private workspace</div>
+  </div>
+  <div class="provider"><span class="live-dot"></span> personal provider</div>
+  <button class="round-btn blue"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg></button>
+</div>
+
+<div class="now-bar" id="nowBar" aria-live="polite">
+  <span class="now-dot"></span>
+  <span class="now-text" id="nowText">Ready</span>
+  <span class="now-step" id="nowStep"></span>
+  <span class="now-shine"></span>
+</div>
+
+<div class="run-wrap">
+  <div id="transcript"></div>
+  <button class="live-pill hidden" id="livePill">↓ Jump to live</button>
+</div>
+
+<div class="composer">
+  <div class="row-p">
+    <button class="pill prov"><svg width="13" height="13" viewBox="0 0 24 24"><path d="M13.2 2L5 13.4h5.2L9.6 22l8.4-11.6h-5.3z" fill="#6FA8FF"/></svg> one AI API key · deeposeek… <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button>
+    <button class="pill sel">Agent</button>
+    <button class="pill">Discuss</button>
+    <span style="flex:1"></span>
+    <button class="pill">Med</button>
+    <button class="pill">High</button>
+    <button class="pill blue">Max</button>
+  </div>
+  <div class="row1">
+    <input class="field" placeholder="Message Aether..." readonly>
+  </div>
+  <div class="row2">
+    <button class="icon-circle"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button class="icon-circle"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M13.2 2L5 13.4h5.2L9.6 22l8.4-11.6h-5.3z" fill="currentColor"/></svg></button>
+    <button class="icon-circle"><svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.2-3.4-1.2-.4-1.1-1.1-1.4-1.1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5a3.9 3.9 0 0 1 1-2.7 3.6 3.6 0 0 1 .1-2.7s.9-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1a3.6 3.6 0 0 1 .1 2.7 3.9 3.9 0 0 1 1 2.7c0 3.9-2.3 4.7-4.6 5 .4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></svg></button>
+    <span class="hint">Research, create and take action</span>
+    <button class="send-btn" id="sendBtn"><span class="stop-glyph"></span></button>
+  </div>
+</div>
+
+<div class="demo-bar">
+  <button id="replayBtn">↻ Replay run</button>
+  <button class="speed active" data-s="1">1×</button>
+  <button class="speed" data-s="2">2×</button>
+  <button class="speed" data-s="4">4×</button>
+  <button id="expandBtn">Expand all</button>
+  <span class="note">activity-driven · strictly serial by model position · reading files (eye + ✓) · files pack with name on top · ANIMATION-SPEC.md</span>
+</div>
+
+<script>window.AETHER_LIVE=true;</script>
+<script src="aether-run.js"></script>
+<script src="inapp.js"></script>
+</body>
+</html>

@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aether — Runtime / Reasoning / Loading / Code-run animations</title>
+<link rel="stylesheet" href="aether-runtime.css">
+</head>
+<body>
+
+<div class="browser-bar">
+  <span class="mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2F2E2C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="6"/><path d="M8 12.5l2.5 2.5L16 9"/></svg></span>
+  <h1>Aether | Runtime &amp; Reasoning Animation Reference</h1>
+  <button class="icon-btn" id="refreshBtn" title="Replay"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2F2E2C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg></button>
+</div>
+
+<div class="chat-title-row">
+  <button class="icon-btn"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#2F2E2C" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
+  <div class="title">Hey bro can you compile a…</div>
+  <button class="icon-btn"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#2F2E2C" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+</div>
+
+<div id="transcript"></div>
+
+<div class="composer">
+  <div class="row1">
+    <input class="field" placeholder="What would you like to do?" readonly>
+    <button class="send-btn" id="sendBtn"><span class="stop-glyph"></span></button>
+  </div>
+  <div class="row2">
+    <button class="chip-btn"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2F2E2C" stroke-width="1.7"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M17 14v6M14 17h6"/></svg> Agent <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2F2E2C" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button>
+    <button class="chip-btn">Model <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2F2E2C" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button>
+  </div>
+</div>
+
+<div class="demo-bar">
+  <button id="replayBtn">↻ Replay run</button>
+  <button class="speed active" data-s="1">1×</button>
+  <button class="speed" data-s="2">2×</button>
+  <button class="speed" data-s="4">4×</button>
+  <span style="font-size:12px;color:#A5A4A2">faithful rebuild of Record_2026-11-28-23-34-45 · see ANIMATION-SPEC.md</span>
+</div>
+
+<script src="aether-runtime.js"></script>
+<script>
+/* ---------- scripted replay: the exact choreography of the reference video ----------
+   Content is verbatim from the recorded run (PHASE 0 verification against
+   Supabase/Vercel connectors + a merge/migration file check).                */
+const rt = new AetherRuntime({
+  transcript: document.getElementById("transcript"),
+  sendBtn: document.getElementById("sendBtn"),
+}, { speed: 1 });
+
+async function run() {
+  rt.transcript.innerHTML = "";
+  rt.setRunning(true);
+
+  // 1) the user's task card (as recorded)
+  rt.addUserCard(`
+    <p>Hey bro can you compile a…</p>
+    <p>or "SKIPPED: [items + exact reason]".</p>
+    <p>• If anything contradicts expectations, STOP and surface it — never adapt silently.</p>
+    <p>Start with PHASE 0. No waiting for approval needed at each phase —</p>
+    <p>the override is issued with this task. Report at the end.</p>`);
+  await rt.wait(500);
+
+  // 2) reasoning stream #1 (mono, bullets, faded tail, pulsing dot)
+  const th1 = rt.startThinking();
+  th1.say(
+    "- Extract the migration file from origin/main.\n\n" +
+    "- Patch origin/main at merge HEAD.\n\n" +
+    "Compare byte-identical against the reviewed version – the \"bundle copy\" = the migration in my local branch (which is what was reviewed/PR'd). Since PR merged (probably squash or merge commit), the file content on main should be identical. Compare sha256.\n\n" +
+    "Also the migration sha256 from the manifest: 2c896327fbfb653c… (recorded in memory). The manifest pins sha256 of the migration file = 5,623 bytes.\n\n" +
+    "Phase 0:\n" +
+    "1. list_connector_tools(supabase) via list_connector_tools serial? check for a tool to list tool sets. Or fetch both inventories?\n" +
+    "2. Vercel deployment status: vercel list_deployments (target=production). Use list_deployments. Report env + state.\n\n" +
+    "Phase 1 — PRE-FLIGHT (read-only):\n" +
+    "- SELECT wants_kids, count(*) FROM user_profiles GROUP BY wants_kids;\n" +
+    "- SELECT drinking, count(*) FROM user_profiles GROUP BY drinking;\n\n" +
+    "Wait: the expected catalog: main manifest migrated through all migrations EXCEPT hidden_story_authors + chat_realtime_fresh_authorization (per drift note).");
+  await rt.wait(9000);
+
+  // 3) collapse → "Thought for N seconds"
+  th1.finishThought(49);
+  await rt.wait(400);
+
+  // 4) answer text streams in (sans, inline bold)
+  const ans1 = rt.startAnswer();
+  ans1.say("Starting **PHASE 0 — TARGET + FILE VERIFICATION**. Loading the connector tool inventories and verifying the merge/migration file in parallel:");
+  await rt.wait(3200);
+
+  // 5) tool rows enter as loading skeletons → resolve with ticking counts
+  const rows = rt.toolRows();
+  const r1 = toolRow(rows, { icon: "tools", label: "Loading Supabase tools..." });
+  const r2 = toolRow(rows, { icon: "tools", label: "Loading Connector tools..." });
+  await rt.wait(1400);
+  r1.loaded("List of Supabase tools", 42);
+  r2.loaded("List of Vercel tools", 53, 10);   // count ticks 10 → 53 (as in the video)
+  await rt.wait(900);
+
+  // 6) nested run group (running = muted + progressive verb)
+  const grpWrap = rt.toolRows();
+  const grp = toolRow(grpWrap, { icon: "terminal", label: "Running commands 1", chev: true });
+  const childWrap = rt.toolRows();
+  childWrap.style.marginLeft = "34px";
+  const child = toolRow(childWrap, { icon: "terminal", label: "Using **Bash**", nested: true, chev: true });
+  await rt.wait(700);
+
+  // 7) COMMAND card streams the executed script
+  const cmd = rt.commandCard();
+  cmd.say("$ cd /home/user/fbfc git fetch origin 2>&1 | tail -2 echo \"=== origin/main recent commits ===\" git log origin/main -3 --oneline echo \"=== PR 102 merge state (public API) ===\" curl -s \"https://api.github.com/repos/spencerbby8-gif/freeborn-original/pulls/102\" | python3 -c \" import json,sys d=json.load(sys.stdin) print('merged:', d.get('merged'), '| merge_commit_sha:', d.get('merge_commit_sha'), '| merged_at:', d.get('merged_at'))\" echo \"=== migration file sha256 on origin/main ===\" git show origin/main:supabase/migrations/20260312000000_four_category_filters.sql | sha256sum");
+  await rt.wait(5200);
+
+  // 8) completion: past-tense verbs + durations
+  grp.done("Ran commands 1", "2m");
+  child.done("Used Bash", "20s");
+  await rt.wait(700);
+
+  // 9) answer #2 — inline code chips + bold spans (as in t=118.5)
+  const ans2 = rt.startAnswer();
+  ans2.say("Important finding from Phase 0: the local clone's `.git` metadata did not survive the turn boundary (workspace snapshot rule) — `git` commands failed, but the **working tree survived**, and the local migration file hashes to `2c896327fbfb653c…` which **matches the manifest pin** recorded at review time (CI's blocking \"Migration completeness and immutability\" step verified that pin). However, the `git show origin/main:…` comparison above is **void** (empty input → trivially \"differs\"), so I must NOT trust it. Re-verifying properly with a fresh clone of origin/main plus the vault bundle copy:");
+  await rt.wait(4200);
+
+  // 10) brand tool row (Supabase bolt, green) + second thinking block
+  const rows2 = rt.toolRows();
+  const supa = toolRow(rows2, { icon: "bolt", label: "Supabase list projects", chev: true });
+  supa.row.classList.remove("loading");
+  supa.row.classList.add("done");
+  await rt.wait(600);
+
+  const th2 = rt.startThinking();
+  th2.say(
+    "• reviewed PR #102 head 5a42180 (from vault bundle): same sha256\n" +
+    "• manifest pin on origin/main: same sha256\n" +
+    "All three identical. PR #102 confirmed merged: merged=True, merge_commit_sha=055f96c…, merged_at 2026-11-29T13:24:58Z.\n\n" +
+    "**0.3 Vercel production deployment status:**\n" +
+    "need list_deployments (target=production). Also confirm the deployment is serving the merged SHA (not a stale build). Then Phase 0.1: Supabase project = use list_projects (read-only) to confirm.");
+  await rt.wait(7000);
+  th2.finishThought(27);
+
+  rt.setRunning(false);
+}
+
+document.getElementById("replayBtn").addEventListener("click", () => location.reload());
+document.getElementById("refreshBtn").addEventListener("click", () => location.reload());
+document.querySelectorAll(".speed").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll(".speed").forEach(x => x.classList.remove("active"));
+  b.classList.add("active");
+  rt.setSpeed(parseFloat(b.dataset.s));
+}));
+
+run();
+</script>
+</body>
+</html>

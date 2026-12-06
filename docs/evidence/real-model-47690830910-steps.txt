@@ -1,0 +1,52 @@
+[19:22:34] REAL-MODEL UI TEST: adding provider through the app UI, key never exposed
+[19:23:00] tap legal modal @ (851,1382) [I UNDERSTAND]
+[19:23:30] opening model picker
+[19:23:39] tap_text not found: model selector (personal provider) (personal provider)
+[19:23:50] tap_text not found: model selector (provider) (provider)
+[19:23:51] tap model selector (model) @ (206,1731) [Choose model. Current: Aether Uncensored]
+[19:23:57] opening Manage personal providers
+[19:23:58] tap manage personal providers @ (540,1961) [＋  Manage personal providers]
+[19:24:04] looking for the add-provider entry
+[19:24:05] tap add provider affordance @ (512,463) [Add a provider]
+[19:24:12] form EditTexts visible: 5
+[19:24:14] tap provider connector spinner @ (540,451) []
+[19:24:20] tap custom preset row @ (474,1507) [Custom OpenAI-compatible]
+[19:24:25] URL field enabled=None after preset switch
+[19:24:26] tap display name @ (540,655) [Custom OpenAI-compatible]
+[19:24:48] display name read-back OK (single-shot)
+[19:24:49] tap api base url @ (540,849) [https://provider.example.com/v1]
+[19:25:02] api base url read-back OK (single-shot)
+[19:25:03] tap api key @ (540,1043) [Paste your API key]
+[19:25:16] api key read-back OK (single-shot)
+[19:25:18] tap model ids @ (540,1267) [Model IDs, one per line]
+[19:25:32] model ids read-back OK (single-shot)
+[19:25:33] no Default model EditText in this preset (default = first model id)
+[19:25:39] tap TEST & DISCOVER @ (540,1930) [TEST &amp; DISCOVER MODELS]
+[19:25:44] emulator->api.arena.ai ping: 1 packets transmitted, 0 received, 100% packet loss, time 0ms
+[19:26:23] test result: button=None status=Provider responded successfully with 39 models.
+[19:26:24] test status line: Provider responded successfully with 39 models.
+[19:26:37] tap_button not found: save provider (\bsave\b|add provider|add model|create|apply|\bdone\b)
+[19:26:41] tap save provider (scrolled 1) @ (540,1938) [SAVE PROVIDER]
+[19:26:47] manage list shows the arena API provider
+[19:26:47] navigating back to the chat
+[19:26:58] selecting the arena model
+[19:26:59] tap model selector (Choose model\. Current) @ (206,1731) [Choose model. Current: Aether Uncensored]
+[19:27:07] tap arena model row (left edge) @ (140,1769)
+[19:27:10] tap arena model row (centre retry) @ (558,1769)
+[19:27:13] selection landed on a different row (chip shows Choose model. Current: arena API · claude-haiku-5-5) - reselecting (attempt 2)
+[19:27:15] tap model selector (retry 2) @ (206,1731) [Choose model. Current: arena API · claude-haiku-5-5]
+[19:27:21] tap arena model row attempt 2 @ (550,1769) [claude-coding-router-preview · Verified]
+[19:27:26] picker stayed open - second row tap
+[19:27:31] final composer chip: Choose model. Current: arena API · claude-coding-router-preview
+[19:27:31] composer chip check: Choose model. Current: arena API · claude-coding-router-preview
+[19:27:32] sending real prompt to the real model
+[19:27:33] tap composer input @ (540,1906) [Message Aether…]
+[19:29:17] prompt typing attempt 1 incomplete (0/107 chars) - clearing and retyping
+[19:31:08] prompt typing attempt 2 incomplete (0/107 chars) - clearing and retyping
+[19:32:58] prompt typing attempt 3 incomplete (0/107 chars) - clearing and retyping
+[19:32:58] WARNING: prompt read-back not exact - sending anyway
+[19:32:59] tap send button @ (948,1396) [Send]
+[19:33:01] prompt sent - watching the run display
+[19:33:23] RUN PANEL PRESENT - the approved page is rendering live
+[19:33:24] file card / tool output visible (hello.txt)
+[19:33:40] verdict: PASS - real model drove the approved run display

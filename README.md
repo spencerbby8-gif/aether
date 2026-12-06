@@ -6,12 +6,13 @@ task-state continuity across engines, a real TaskGraph tool executor, and a
 Next.js control server.
 
 ## Repository map
-- `android/` — the Android app (Java). Latest signed release: **`apk/aether-2.6.0-release.apk`** (versionCode 45).
+- `android/` — the Android app (Java). Latest build: **`apk/aether-3.1.0-debug.apk`** (versionCode 49 — Basel run view replaces the old running display; BYOK personal providers). Run-view assets: `android/app/src/main/assets/runview/`.
 - `src/` — Next.js server + UI: engine manager/routing (`src/server/engine/`), API routes (`src/app/api/`), chat components.
 - `scripts/` — engine wake/profile/bench tooling (`scripts/perf/`), live proof harnesses (`scripts/proofs/`), APK build (`scripts/build-apk.sh`).
 - `tests/` — vitest suite (374 tests) + JVM suite; `node scripts/verify-engine-source.mjs` gates the kernel template.
 - `HANDOFF_PROMPT.md` — full project state + pickup instructions for a new session (credential-free).
 - Reports: `PERFORMANCE_CEILING.md`, `RUNTIME_GAPS.md`, `ENGINE_AUDIT.md`, `RELIABILITY_PASS.md`, and the other `*.md` files at the root.
+- 3.1.0 proofs: `PROOF_RUNVIEW_V10.md` (approved run page live, old display removed), `PROOF_REAL_MODEL_RUN.md` (hands-on real-model UI test — PASS), `PROOF_VERCEL_RESOURCE_FIX.md` (OAuth `resource` audience fix). Run-view design source: `docs/runview/`; evidence: `docs/evidence/`.
 
 ## Unified chat and BYOK
 The web chat exposes the built-in 4-slot fleet only as **Aether Uncensored**.

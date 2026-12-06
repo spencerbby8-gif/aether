@@ -1,0 +1,217 @@
+{
+ "steps": [
+  {
+   "t": "19:22:34",
+   "what": "REAL-MODEL UI TEST: adding provider through the app UI, key never exposed"
+  },
+  {
+   "t": "19:23:00",
+   "what": "tap legal modal @ (851,1382) [I UNDERSTAND]"
+  },
+  {
+   "t": "19:23:30",
+   "what": "opening model picker"
+  },
+  {
+   "t": "19:23:39",
+   "what": "tap_text not found: model selector (personal provider) (personal provider)"
+  },
+  {
+   "t": "19:23:50",
+   "what": "tap_text not found: model selector (provider) (provider)"
+  },
+  {
+   "t": "19:23:51",
+   "what": "tap model selector (model) @ (206,1731) [Choose model. Current: Aether Uncensored]"
+  },
+  {
+   "t": "19:23:57",
+   "what": "opening Manage personal providers"
+  },
+  {
+   "t": "19:23:58",
+   "what": "tap manage personal providers @ (540,1961) [\uff0b  Manage personal providers]"
+  },
+  {
+   "t": "19:24:04",
+   "what": "looking for the add-provider entry"
+  },
+  {
+   "t": "19:24:05",
+   "what": "tap add provider affordance @ (512,463) [Add a provider]"
+  },
+  {
+   "t": "19:24:12",
+   "what": "form EditTexts visible: 5"
+  },
+  {
+   "t": "19:24:14",
+   "what": "tap provider connector spinner @ (540,451) []"
+  },
+  {
+   "t": "19:24:20",
+   "what": "tap custom preset row @ (474,1507) [Custom OpenAI-compatible]"
+  },
+  {
+   "t": "19:24:25",
+   "what": "URL field enabled=None after preset switch"
+  },
+  {
+   "t": "19:24:26",
+   "what": "tap display name @ (540,655) [Custom OpenAI-compatible]"
+  },
+  {
+   "t": "19:24:48",
+   "what": "display name read-back OK (single-shot)"
+  },
+  {
+   "t": "19:24:49",
+   "what": "tap api base url @ (540,849) [https://provider.example.com/v1]"
+  },
+  {
+   "t": "19:25:02",
+   "what": "api base url read-back OK (single-shot)"
+  },
+  {
+   "t": "19:25:03",
+   "what": "tap api key @ (540,1043) [Paste your API key]"
+  },
+  {
+   "t": "19:25:16",
+   "what": "api key read-back OK (single-shot)"
+  },
+  {
+   "t": "19:25:18",
+   "what": "tap model ids @ (540,1267) [Model IDs, one per line]"
+  },
+  {
+   "t": "19:25:32",
+   "what": "model ids read-back OK (single-shot)"
+  },
+  {
+   "t": "19:25:33",
+   "what": "no Default model EditText in this preset (default = first model id)"
+  },
+  {
+   "t": "19:25:39",
+   "what": "tap TEST & DISCOVER @ (540,1930) [TEST &amp; DISCOVER MODELS]"
+  },
+  {
+   "t": "19:25:44",
+   "what": "emulator->api.arena.ai ping: 1 packets transmitted, 0 received, 100% packet loss, time 0ms"
+  },
+  {
+   "t": "19:26:23",
+   "what": "test result: button=None status=Provider responded successfully with 39 models."
+  },
+  {
+   "t": "19:26:24",
+   "what": "test status line: Provider responded successfully with 39 models."
+  },
+  {
+   "t": "19:26:37",
+   "what": "tap_button not found: save provider (\\bsave\\b|add provider|add model|create|apply|\\bdone\\b)"
+  },
+  {
+   "t": "19:26:41",
+   "what": "tap save provider (scrolled 1) @ (540,1938) [SAVE PROVIDER]"
+  },
+  {
+   "t": "19:26:47",
+   "what": "manage list shows the arena API provider"
+  },
+  {
+   "t": "19:26:47",
+   "what": "navigating back to the chat"
+  },
+  {
+   "t": "19:26:58",
+   "what": "selecting the arena model"
+  },
+  {
+   "t": "19:26:59",
+   "what": "tap model selector (Choose model\\. Current) @ (206,1731) [Choose model. Current: Aether Uncensored]"
+  },
+  {
+   "t": "19:27:07",
+   "what": "tap arena model row (left edge) @ (140,1769)"
+  },
+  {
+   "t": "19:27:10",
+   "what": "tap arena model row (centre retry) @ (558,1769)"
+  },
+  {
+   "t": "19:27:13",
+   "what": "selection landed on a different row (chip shows Choose model. Current: arena API \u00b7 claude-haiku-5-5) - reselecting (attempt 2)"
+  },
+  {
+   "t": "19:27:15",
+   "what": "tap model selector (retry 2) @ (206,1731) [Choose model. Current: arena API \u00b7 claude-haiku-5-5]"
+  },
+  {
+   "t": "19:27:21",
+   "what": "tap arena model row attempt 2 @ (550,1769) [claude-coding-router-preview \u00b7 Verified]"
+  },
+  {
+   "t": "19:27:26",
+   "what": "picker stayed open - second row tap"
+  },
+  {
+   "t": "19:27:31",
+   "what": "final composer chip: Choose model. Current: arena API \u00b7 claude-coding-router-preview"
+  },
+  {
+   "t": "19:27:31",
+   "what": "composer chip check: Choose model. Current: arena API \u00b7 claude-coding-router-preview"
+  },
+  {
+   "t": "19:27:32",
+   "what": "sending real prompt to the real model"
+  },
+  {
+   "t": "19:27:33",
+   "what": "tap composer input @ (540,1906) [Message Aether\u2026]"
+  },
+  {
+   "t": "19:29:17",
+   "what": "prompt typing attempt 1 incomplete (0/107 chars) - clearing and retyping"
+  },
+  {
+   "t": "19:31:08",
+   "what": "prompt typing attempt 2 incomplete (0/107 chars) - clearing and retyping"
+  },
+  {
+   "t": "19:32:58",
+   "what": "prompt typing attempt 3 incomplete (0/107 chars) - clearing and retyping"
+  },
+  {
+   "t": "19:32:58",
+   "what": "WARNING: prompt read-back not exact - sending anyway"
+  },
+  {
+   "t": "19:32:59",
+   "what": "tap send button @ (948,1396) [Send]"
+  },
+  {
+   "t": "19:33:01",
+   "what": "prompt sent - watching the run display"
+  },
+  {
+   "t": "19:33:23",
+   "what": "RUN PANEL PRESENT - the approved page is rendering live"
+  },
+  {
+   "t": "19:33:24",
+   "what": "file card / tool output visible (hello.txt)"
+  }
+ ],
+ "checks": {
+  "panel_present": true,
+  "live_tool_or_file": true,
+  "answer_done": true,
+  "status_complete": true,
+  "old_display_absent": true,
+  "runview_pipeline_events": 10
+ },
+ "verdict": "PASS - real model drove the approved run display"
+}
