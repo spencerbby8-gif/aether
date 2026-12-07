@@ -76,7 +76,7 @@ public class RunViewLiveFlowTest {
         output = new File(context.getExternalFilesDir(null), "screenshots");
         assertTrue(output.exists() || output.mkdirs());
         scenario = ActivityScenario.launch(new Intent(context, ChatActivity.class));
-        assertTrue("Chat did not open", device.wait(Until.findObject(By.res(PKG + ":id/messages")), 20_000));
+        assertNotNull("Chat did not open", device.wait(Until.findObject(By.res(PKG + ":id/messages")), 20_000));
     }
 
     @Test public void liveRunFlowsHtmlStatesAndPanelMovesToNewestPrompt() throws Exception {
@@ -134,7 +134,7 @@ public class RunViewLiveFlowTest {
 
             // ---- run 2: a new prompt re-attaches the panel underneath it ----
             engine.resetPhases();
-            Object bubble2 = addBubble(scenario, "Now do it again");
+            Object bubble2 = addBubble(scenario, engine, "Now do it again");
             assertNotSame("panel must leave the first bubble", wrapOf(bubble1), panelParent());
             assertSame("Run panel must move under the NEWEST prompt bubble",
                     wrapOf(bubble2), panelParent());
@@ -185,7 +185,8 @@ public class RunViewLiveFlowTest {
     }
 
     /** Adds a second assistant bubble (a new prompt) and starts a second live turn. */
-    private Object addBubble(ActivityScenario<ChatActivity> scenario, String prompt) throws Exception {
+    private Object addBubble(ActivityScenario<ChatActivity> scenario, TestEngine engine,
+                             String prompt) throws Exception {
         final Object[] bubble = new Object[1];
         scenario.onActivity(activity -> {
             try {
