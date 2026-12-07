@@ -118,11 +118,9 @@ jobs:
             adb wait-for-device
             adb shell input keyevent 82
             keytool -genkeypair -keystore ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Aether RunView CI"
-            zipalign -f -p4 .aether-fix/aether-v10-debug-fixed.apk fixed-aligned.apk
-            apksigner sign --ks ci.jks --ks-pass pass:android --key-pass pass:android --out fixed-signed.apk fixed-aligned.apk
+            apksigner sign --ks ci.jks --ks-pass pass:android --key-pass pass:android --out fixed-signed.apk .aether-fix/aether-v10-debug-fixed.apk
             apksigner verify fixed-signed.apk
-            zipalign -f -p4 apks/app-debug-androidTest.apk test-aligned.apk
-            apksigner sign --ks ci.jks --ks-pass pass:android --key-pass pass:android --out test-signed.apk test-aligned.apk
+            apksigner sign --ks ci.jks --ks-pass pass:android --key-pass pass:android --out test-signed.apk apks/app-debug-androidTest.apk
             apksigner verify test-signed.apk
             adb install -r fixed-signed.apk
             adb install -r test-signed.apk
