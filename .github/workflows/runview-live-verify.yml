@@ -1,0 +1,165 @@
+name: RunView live-flow verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'android/ui-verification-runview-*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out verification branch
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Confirm preinstalled Android SDK
+        run: |
+          printf 'Android SDK: %s\n' "$ANDROID_HOME"
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          test -n "$SDKMANAGER"
+          dirname "$SDKMANAGER" >> "$GITHUB_PATH"
+          "$SDKMANAGER" --list_installed | head -30
+
+      - name: Confirm hosted Gradle
+        run: gradle --version
+
+      - name: Install Android compile components
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+
+      - name: Build app and instrumentation APKs
+        working-directory: android
+        run: |
+          test ! -f app/src/main/assets/aether-credentials.dat
+          gradle --no-daemon clean :app:assembleDebug :app:assembleDebugAndroidTest
+        env:
+          GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8'
+
+      - name: Verify the fixed APK is present on the branch
+        run: test -f .aether-fix/aether-v10-debug-fixed.apk
+
+      - name: Upload APKs for the hardware-accelerated emulator
+        uses: actions/upload-artifact@v4
+        with:
+          name: aether-runview-apks
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  live:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the branch (fixed APK + test sources)
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21 for Android SDK tools
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Download the APKs built on Linux
+        uses: actions/download-artifact@v4
+        with:
+          name: aether-runview-apks
+          path: apks
+
+      - name: Verify and flatten the downloaded APK paths
+        run: |
+          find apks -type f -printf '%P\n' | sort
+          test -f apks/debug/app-debug.apk
+          test -f apks/androidTest/debug/app-debug-androidTest.apk
+          mv apks/debug/app-debug.apk apks/app-debug.apk
+          mv apks/androidTest/debug/app-debug-androidTest.apk apks/app-debug-androidTest.apk
+
+      - name: Locate build tools
+        run: |
+          BT="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          test -n "$BT"
+          echo "$BT" >> "$GITHUB_PATH"
+
+      - name: Enable hardware virtualization for the Android emulator
+        run: |
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+          ls -l /dev/kvm
+
+      - name: Run the fixed APK on the accelerated emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: default
+          profile: pixel_6
+          avd-name: aether-runview
+          force-avd-creation: true
+          disable-linux-hw-accel: false
+          ram-size: 4096
+          heap-size: 512
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics
+          script: |
+            adb wait-for-device
+            adb shell input keyevent 82
+            # One CI key signs BOTH the fixed APK and the instrumentation APK so
+            # am instrument accepts them together (the delivered APK keeps its own key).
+            keytool -genkeypair -keystore ci.jks -storepass android -keypass android -alias ci \
+              -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Aether RunView CI"
+            zipalign -f -p4 .aether-fix/aether-v10-debug-fixed.apk fixed-aligned.apk
+            apksigner sign --ks ci.jks --ks-pass pass:android --key-pass pass:android \
+              --out fixed-signed.apk fixed-aligned.apk
+            apksigner verify fixed-signed.apk
+            zipalign -f -p4 apks/app-debug-androidTest.apk test-aligned.apk
+            apksigner sign --ks ci.jks --ks-pass pass:android --key-pass pass:android \
+              --out test-signed.apk test-aligned.apk
+            apksigner verify test-signed.apk
+            adb install -r fixed-signed.apk
+            adb install -r test-signed.apk
+            adb logcat -c
+            set +e
+            adb shell am instrument -w -r -e class com.aether.app.RunViewLiveFlowTest com.aether.app.debug.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee instrumentation.log
+            STATUS=$?
+            set -e
+            adb logcat -d -v threadtime > logcat.txt || true
+            rm -rf screenshots
+            mkdir -p screenshots
+            adb pull /sdcard/Android/data/com.aether.app.debug/files/screenshots/. screenshots/ || true
+            test -f screenshots/live-runview-01-start.png
+            test -f screenshots/live-runview-02-thinking.png
+            test -f screenshots/live-runview-03-gathering-read.png
+            test -f screenshots/live-runview-04-gathering-command.png
+            test -f screenshots/live-runview-05-writing.png
+            test -f screenshots/live-runview-06-summary.png
+            test -f screenshots/live-runview-07-second-prompt-position.png
+            test -f screenshots/live-runview-08-second-run-thinking.png
+            test -f screenshots/live-runview-09-second-run-complete.png
+            if [ "$STATUS" -ne 0 ]; then exit "$STATUS"; fi
+
+      - name: Upload RunView live evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aether-runview-live-evidence
+          path: |
+            screenshots/
+            instrumentation.log
+            logcat.txt
+            fixed-signed.apk
+          if-no-files-found: warn
+          retention-days: 7
