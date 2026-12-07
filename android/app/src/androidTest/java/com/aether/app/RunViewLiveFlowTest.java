@@ -206,7 +206,7 @@ public class RunViewLiveFlowTest {
             } catch (Exception e) { throw new RuntimeException(e); }
         });
         // mirror ChatActivity.send(): push the real prompt into the transcript
-        RunEvents.prompt(prompt);
+        pushPrompt(prompt);
         waitWebReady();
         startTurn(scenario, engine, bubble[0], prompt);
         return bubble[0];
@@ -233,7 +233,7 @@ public class RunViewLiveFlowTest {
             } catch (Exception e) { throw new RuntimeException(e); }
         });
         // mirror ChatActivity.send(): push the real prompt into the transcript
-        RunEvents.prompt(prompt);
+        pushPrompt(prompt);
         waitWebReady();
         startTurn(scenario, engine, bubble[0], prompt);
         return bubble[0];
@@ -335,6 +335,14 @@ public class RunViewLiveFlowTest {
         return f.get(bubble);
     }
 
+    /** RunEvents lives only in the shipped APK (not repo source) — reflect it. */
+    private void pushPrompt(String prompt) throws Exception {
+        Class<?> re = Class.forName("com.aether.app.RunEvents");
+        Method pm = re.getDeclaredMethod("prompt", String.class);
+        pm.setAccessible(true);
+        pm.invoke(null, prompt);
+    }
+
     /** The chat content FrameLayout between the native header and the composer
      *  (the html page's now-bar + transcript real estate). */
     private Object contentFrame() throws Exception {
@@ -418,7 +426,9 @@ public class RunViewLiveFlowTest {
         // Do not use UiDevice.waitForIdle here: the panel WebView animates
         // continuously and idle-waiting can spin past the job timeout.
         try {
-            device.findObject(new androidx.test.uiautomator.UiSelector().text("Wait")).clickIfExists();
+            androidx.test.uiautomator.UiObject wait =
+                    device.findObject(new androidx.test.uiautomator.UiSelector().text("Wait"));
+            if (wait != null && wait.exists()) { wait.click(); }
         } catch (Throwable ignored) { }
         Thread.sleep(400);
         assertTrue(device.takeScreenshot(new File(output, name + ".png")));
