@@ -227,7 +227,16 @@ public class RunViewLiveFlowTest {
         thread.start();
         if (!engine.chat.await(10, TimeUnit.SECONDS)) {
             Throwable cause = failure.get();
-            throw new AssertionError("Live HTTP chat was not requested; thrown=" + cause, cause);
+            StringBuilder stacks = new StringBuilder();
+            for (java.util.Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
+                if (entry.getKey().getName().contains("runview-live-turn")) {
+                    stacks.append(entry.getKey().isAlive() ? "ALIVE" : "DEAD").append('\n');
+                    for (StackTraceElement frame : entry.getValue()) stacks.append("    at ").append(frame).append('\n');
+                }
+            }
+            throw new AssertionError("Live HTTP chat was not requested; url=" + engine.url()
+                    + "; thread=" + (stacks.length() == 0 ? "missing" : stacks)
+                    + "; thrown=" + cause, cause);
         }
         if (failure.get() != null) throw new AssertionError("The live turn failed to start", failure.get());
     }
