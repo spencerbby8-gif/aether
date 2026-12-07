@@ -158,11 +158,23 @@ public class RunViewLiveFlowTest {
 
     // ---------------------------------------------------------------- setup
 
+    /** The resumed ChatActivity, without ActivityScenario.onActivity's idle-wait
+     *  (the panel WebView animates continuously and can starve Instrumentation idle). */
+    private ChatActivity currentActivity() {
+        for (android.app.Activity a : androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+                .getInstance()
+                .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED)) {
+            if (a instanceof ChatActivity) return (ChatActivity) a;
+        }
+        throw new AssertionError("no resumed ChatActivity");
+    }
+
     /** Creates the session + first assistant bubble, cfg, and starts the live turn. */
     private Object execute(ActivityScenario<ChatActivity> scenario, TestEngine engine,
                            Context context, String prompt) throws Exception {
         final Object[] bubble = new Object[1];
-        scenario.onActivity(activity -> {
+        ChatActivity activity = currentActivity();
+        runOnMain(() -> {
             try {
                 ChatStore store = new ChatStore(new File(context.getFilesDir(), "chats"));
                 ChatSession session = store.create(null);
@@ -191,7 +203,8 @@ public class RunViewLiveFlowTest {
     private Object addBubble(ActivityScenario<ChatActivity> scenario, TestEngine engine,
                              String prompt) throws Exception {
         final Object[] bubble = new Object[1];
-        scenario.onActivity(activity -> {
+        ChatActivity activity = currentActivity();
+        runOnMain(() -> {
             try {
                 Method add = ChatActivity.class.getDeclaredMethod("addAssistantBubble");
                 add.setAccessible(true);
@@ -218,7 +231,7 @@ public class RunViewLiveFlowTest {
                 String.class, String.class, String.class, type, List.class, List.class, boolean.class);
         stream.setAccessible(true);
         final ChatActivity[] activityRef = new ChatActivity[1];
-        scenario.onActivity(activity -> activityRef[0] = activity);
+        activityRef[0] = currentActivity();
         final AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread thread = new Thread(() -> {
             try {
