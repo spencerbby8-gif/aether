@@ -91,6 +91,10 @@ public class RunViewLiveFlowTest {
 
             assertSame("Run panel must fill the chat content frame (html full-screen layout)",
                     contentFrame(), panelParent());
+            String card = waitJs("(function(){var c=document.querySelector('.user-card');" +
+                    "return c?c.textContent:'';})()", "Check the repository", 8_000);
+            assertTrue("transcript must show the REAL user prompt, got: " + card,
+                    card.contains("Check the repository and summarize it"));
 
             // 'Starting the run' is transient on a fast loopback engine — observe it
             // if it is still up, but never fail the run on missing a flash-by state.
@@ -201,6 +205,8 @@ public class RunViewLiveFlowTest {
                 streaming.setAccessible(true); streaming.invoke(activity, true);
             } catch (Exception e) { throw new RuntimeException(e); }
         });
+        // mirror ChatActivity.send(): push the real prompt into the transcript
+        RunEvents.prompt(prompt);
         waitWebReady();
         startTurn(scenario, engine, bubble[0], prompt);
         return bubble[0];
@@ -226,6 +232,8 @@ public class RunViewLiveFlowTest {
                 streaming.setAccessible(true); streaming.invoke(activity, true);
             } catch (Exception e) { throw new RuntimeException(e); }
         });
+        // mirror ChatActivity.send(): push the real prompt into the transcript
+        RunEvents.prompt(prompt);
         waitWebReady();
         startTurn(scenario, engine, bubble[0], prompt);
         return bubble[0];
@@ -409,6 +417,9 @@ public class RunViewLiveFlowTest {
     private void shot(String name) throws InterruptedException {
         // Do not use UiDevice.waitForIdle here: the panel WebView animates
         // continuously and idle-waiting can spin past the job timeout.
+        try {
+            device.findObject(new androidx.test.uiautomator.UiSelector().text("Wait")).clickIfExists();
+        } catch (Throwable ignored) { }
         Thread.sleep(400);
         assertTrue(device.takeScreenshot(new File(output, name + ".png")));
     }
