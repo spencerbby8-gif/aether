@@ -330,16 +330,14 @@ public class RunViewLiveFlowTest {
     /** The chat content FrameLayout between the native header and the composer
      *  (the html page's now-bar + transcript real estate). */
     private Object contentFrame() throws Exception {
+        final android.app.Activity a = currentActivity();
         final Object[] out = new Object[1];
         runOnMain(() -> {
-            try {
-                android.app.Activity a = currentActivity();
-                int id = a.getResources().getIdentifier("chat_scroll", "id", a.getPackageName());
-                android.view.View sv = a.findViewById(id);
-                assertNotNull("chat_scroll missing", sv);
-                out[0] = sv.getParent();
-            } catch (Exception e) { throw new RuntimeException(e); }
+            int id = a.getResources().getIdentifier("chat_scroll", "id", a.getPackageName());
+            android.view.View sv = a.findViewById(id);
+            out[0] = (sv == null) ? null : sv.getParent();
         });
+        assertNotNull("chat_scroll parent missing", out[0]);
         return out[0];
     }
 
