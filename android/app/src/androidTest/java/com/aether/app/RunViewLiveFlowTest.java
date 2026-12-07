@@ -262,10 +262,12 @@ public class RunViewLiveFlowTest {
 
     // ------------------------------------------------------------ assertions
 
-    /** Blocks until the run panel's WebView has fully loaded, so no RunEvent is dropped. */
+    /** Blocks until the run panel's real page is loaded (about:blank also reports
+     *  readyState 'complete', so require the in-app shim to exist too), so no
+     *  RunEvent fired right after attach is dropped. */
     private void waitWebReady() throws InterruptedException {
-        String state = waitJs("(document.readyState||'')", "complete", 15_000);
-        if (!state.contains("complete")) throw new AssertionError("web not ready: " + state);
+        waitJs("(window.AetherRun && document.readyState === 'complete') ? 'ready' : 'loading'",
+                "ready", 15_000);
     }
 
     /** The bubble's own record of what went wrong, so a failure names the cause. */
