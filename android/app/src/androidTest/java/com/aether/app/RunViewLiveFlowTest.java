@@ -161,12 +161,16 @@ public class RunViewLiveFlowTest {
     /** The resumed ChatActivity, without ActivityScenario.onActivity's idle-wait
      *  (the panel WebView animates continuously and can starve Instrumentation idle). */
     private ChatActivity currentActivity() {
-        for (android.app.Activity a : androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
-                .getInstance()
-                .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED)) {
-            if (a instanceof ChatActivity) return (ChatActivity) a;
-        }
-        throw new AssertionError("no resumed ChatActivity");
+        final ChatActivity[] out = new ChatActivity[1];
+        runOnMain(() -> {
+            for (android.app.Activity a : androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+                    .getInstance()
+                    .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED)) {
+                if (a instanceof ChatActivity) { out[0] = (ChatActivity) a; return; }
+            }
+        });
+        if (out[0] == null) throw new AssertionError("no resumed ChatActivity");
+        return out[0];
     }
 
     /** Creates the session + first assistant bubble, cfg, and starts the live turn. */
