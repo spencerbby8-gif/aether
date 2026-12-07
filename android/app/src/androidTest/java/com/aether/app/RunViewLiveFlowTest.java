@@ -181,6 +181,7 @@ public class RunViewLiveFlowTest {
                 streaming.setAccessible(true); streaming.invoke(activity, true);
             } catch (Exception e) { throw new RuntimeException(e); }
         });
+        waitWebReady();
         startTurn(scenario, engine, bubble[0], prompt);
         return bubble[0];
     }
@@ -204,6 +205,7 @@ public class RunViewLiveFlowTest {
                 streaming.setAccessible(true); streaming.invoke(activity, true);
             } catch (Exception e) { throw new RuntimeException(e); }
         });
+        waitWebReady();
         startTurn(scenario, engine, bubble[0], prompt);
         return bubble[0];
     }
@@ -258,6 +260,12 @@ public class RunViewLiveFlowTest {
     }
 
     // ------------------------------------------------------------ assertions
+
+    /** Blocks until the run panel's WebView has fully loaded, so no RunEvent is dropped. */
+    private void waitWebReady() throws InterruptedException {
+        String state = waitJs("(document.readyState||'')", "complete", 15_000);
+        if (!state.contains("complete")) throw new AssertionError("web not ready: " + state);
+    }
 
     /** The bubble's own record of what went wrong, so a failure names the cause. */
     private static String turnNote(Object bubble) {
