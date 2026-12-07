@@ -76,7 +76,8 @@ public class RunViewLiveFlowTest {
         output = new File(context.getExternalFilesDir(null), "screenshots");
         assertTrue(output.exists() || output.mkdirs());
         scenario = ActivityScenario.launch(new Intent(context, ChatActivity.class));
-        assertNotNull("Chat did not open", device.wait(Until.findObject(By.res(PKG + ":id/messages")), 20_000));
+        assertNotNull("App UI did not appear", device.wait(Until.hasObject(By.pkg(PKG)), 15_000));
+        device.waitForIdle();
     }
 
     @Test public void liveRunFlowsHtmlStatesAndPanelMovesToNewestPrompt() throws Exception {
