@@ -367,8 +367,14 @@ public class RunViewLiveFlowTest {
 
         void accept() {
             while (running) {
-                try { Socket socket = server.accept(); pool.execute(() -> handle(socket)); }
-                catch (Exception e) { return; }
+                try {
+                    Socket socket = server.accept();
+                    android.util.Log.i("RunViewLive", "connection accepted from " + socket.getRemoteSocketAddress());
+                    pool.execute(() -> handle(socket));
+                } catch (Exception e) {
+                    android.util.Log.e("RunViewLive", "accept failed", e);
+                    return;
+                }
             }
         }
 
@@ -377,8 +383,14 @@ public class RunViewLiveFlowTest {
                 s.setSoTimeout(30_000);
                 InputStream in = s.getInputStream();
                 BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-                String line = reader.readLine(); if (line == null) return;
-                String path = line.split(" ")[1];
+                String line = reader.readLine();
+                if (line == null) {
+                    android.util.Log.e("RunViewLive", "connection closed with no request line");
+                    return;
+                }
+                android.util.Log.i("RunViewLive", "request line: " + line);
+                String[] parts = line.split(" ");
+                String path = parts.length > 1 ? parts[1] : "/";
                 int length = 0; String header;
                 while ((header = reader.readLine()) != null && !header.isEmpty()) {
                     if (header.toLowerCase(java.util.Locale.ROOT).startsWith("content-length:")) {
@@ -387,7 +399,10 @@ public class RunViewLiveFlowTest {
                 }
                 char[] chars = new char[length]; int offset = 0;
                 while (offset < length) { int n = reader.read(chars, offset, length - offset); if (n < 0) break; offset += n; }
-                if (!path.equals("/api/chat")) {
+                String body = new String(chars, 0, offset);
+                android.util.Log.i("RunViewLive", "path=" + path + " bodyBytes=" + offset
+                        + " bodyHead=" + body.substring(0, Math.min(160, body.length())));
+                if (!line.startsWith("POST")) {
                     respond(s.getOutputStream(), 404, "text/plain", "not found");
                     return;
                 }
