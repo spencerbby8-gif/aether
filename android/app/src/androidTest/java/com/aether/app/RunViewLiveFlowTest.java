@@ -66,7 +66,7 @@ public class RunViewLiveFlowTest {
     private File output;
     private ActivityScenario<ChatActivity> scenario;
 
-    @Before public void setUp() {
+    @Before public void setUp() throws Exception {
         device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         AetherPrefs.warmOnLaunch(context, false);
@@ -77,10 +77,11 @@ public class RunViewLiveFlowTest {
         assertTrue(output.exists() || output.mkdirs());
         scenario = ActivityScenario.launch(new Intent(context, ChatActivity.class));
         assertNotNull("App UI did not appear", device.wait(Until.hasObject(By.pkg(PKG)), 15_000));
-        device.waitForIdle();
+        Thread.sleep(500);
     }
 
-    @Test public void liveRunFlowsHtmlStatesAndPanelMovesToNewestPrompt() throws Exception {
+    @Test(timeout = 300_000)
+    public void liveRunFlowsHtmlStatesAndPanelMovesToNewestPrompt() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         try (TestEngine engine = new TestEngine()) {
             // ---- run 1: full prototype state walk on a real stream ----
@@ -369,8 +370,10 @@ public class RunViewLiveFlowTest {
         throw new AssertionError("Never showed '" + needle + "'; last='" + last + "'");
     }
 
-    private void shot(String name) {
-        device.waitForIdle();
+    private void shot(String name) throws InterruptedException {
+        // Do not use UiDevice.waitForIdle here: the panel WebView animates
+        // continuously and idle-waiting can spin past the job timeout.
+        Thread.sleep(400);
         assertTrue(device.takeScreenshot(new File(output, name + ".png")));
     }
 
