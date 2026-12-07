@@ -89,8 +89,8 @@ public class RunViewLiveFlowTest {
             // ---- run 1: full prototype state walk on a real stream ----
             Object bubble1 = execute(scenario, engine, context, "Check the repository and summarize it");
 
-            assertSame("Run panel must attach under the first prompt bubble",
-                    wrapOf(bubble1), panelParent());
+            assertSame("Run panel must fill the chat content frame (html full-screen layout)",
+                    contentFrame(), panelParent());
 
             // 'Starting the run' is transient on a fast loopback engine — observe it
             // if it is still up, but never fail the run on missing a flash-by state.
@@ -138,12 +138,11 @@ public class RunViewLiveFlowTest {
             assertTrue("native status line must be GONE, was " + statusVisibility(),
                     statusVisibility() == 8 /* View.GONE */);
 
-            // ---- run 2: a new prompt re-attaches the panel underneath it ----
+            // ---- run 2: a new prompt re-runs in the same full-screen frame ----
             engine.resetPhases();
             Object bubble2 = addBubble(scenario, engine, "Now do it again");
-            assertNotSame("panel must leave the first bubble", wrapOf(bubble1), panelParent());
-            assertSame("Run panel must move under the NEWEST prompt bubble",
-                    wrapOf(bubble2), panelParent());
+            assertSame("Run panel must stay full-screen in the content frame",
+                    contentFrame(), panelParent());
             shot("live-runview-07-second-prompt-position");
 
             waitBanner("Understanding the task", 10_000);
@@ -326,6 +325,22 @@ public class RunViewLiveFlowTest {
         Field f = bubble.getClass().getDeclaredField("wrap");
         f.setAccessible(true);
         return f.get(bubble);
+    }
+
+    /** The chat content FrameLayout between the native header and the composer
+     *  (the html page's now-bar + transcript real estate). */
+    private Object contentFrame() throws Exception {
+        final Object[] out = new Object[1];
+        runOnMain(() -> {
+            try {
+                android.app.Activity a = currentActivity();
+                int id = a.getResources().getIdentifier("chat_scroll", "id", a.getPackageName());
+                android.view.View sv = a.findViewById(id);
+                assertNotNull("chat_scroll missing", sv);
+                out[0] = sv.getParent();
+            } catch (Exception e) { throw new RuntimeException(e); }
+        });
+        return out[0];
     }
 
     private int statusVisibility() throws Exception {
