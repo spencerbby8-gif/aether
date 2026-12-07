@@ -236,11 +236,12 @@ public class RunViewLiveFlowTest {
         final Object[] parent = new Object[1];
         runOnMain(() -> {
             try {
-                Field rvf = RunView.class.getDeclaredField("current");
+                Class<?> rvType = Class.forName("com.aether.app.RunView");
+                Field rvf = rvType.getDeclaredField("current");
                 rvf.setAccessible(true);
-                RunView rv = (RunView) rvf.get(null);
+                Object rv = rvf.get(null);
                 assertNotNull("RunView.current missing", rv);
-                Field pf = RunView.class.getDeclaredField("panel");
+                Field pf = rvType.getDeclaredField("panel");
                 pf.setAccessible(true);
                 android.view.View panel = (android.view.View) pf.get(rv);
                 parent[0] = panel.getParent();
@@ -259,10 +260,11 @@ public class RunViewLiveFlowTest {
         final int[] vis = {-1};
         runOnMain(() -> {
             try {
-                Field rvf = RunView.class.getDeclaredField("current");
+                Class<?> rvType = Class.forName("com.aether.app.RunView");
+                Field rvf = rvType.getDeclaredField("current");
                 rvf.setAccessible(true);
-                RunView rv = (RunView) rvf.get(null);
-                Field sf = RunView.class.getDeclaredField("status");
+                Object rv = rvf.get(null);
+                Field sf = rvType.getDeclaredField("status");
                 sf.setAccessible(true);
                 android.view.View status = (android.view.View) sf.get(rv);
                 vis[0] = status.getVisibility();
@@ -285,10 +287,11 @@ public class RunViewLiveFlowTest {
         final CountDownLatch latch = new CountDownLatch(1);
         runOnMain(() -> {
             try {
-                Field rvf = RunView.class.getDeclaredField("current");
+                Class<?> rvType = Class.forName("com.aether.app.RunView");
+                Field rvf = rvType.getDeclaredField("current");
                 rvf.setAccessible(true);
-                RunView rv = (RunView) rvf.get(null);
-                Field wf = RunView.class.getDeclaredField("web");
+                Object rv = rvf.get(null);
+                Field wf = rvType.getDeclaredField("web");
                 wf.setAccessible(true);
                 WebView web = (WebView) wf.get(rv);
                 web.evaluateJavascript(expr, value -> { ref.set(value); latch.countDown(); });
