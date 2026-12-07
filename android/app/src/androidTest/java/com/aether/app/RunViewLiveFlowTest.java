@@ -487,9 +487,9 @@ public class RunViewLiveFlowTest {
             } catch (Exception ignored) { }
         }
 
+        /** The chatStream wire contract: {"message":{"thinking"|"content":"..."}}. */
         static JSONObject delta(String key, String text) throws Exception {
-            return new JSONObject().put("choices", new org.json.JSONArray()
-                    .put(new JSONObject().put("delta", new JSONObject().put(key, text))));
+            return new JSONObject().put("message", new JSONObject().put(key, text));
         }
 
         static void event(OutputStream out, JSONObject value) throws Exception {
