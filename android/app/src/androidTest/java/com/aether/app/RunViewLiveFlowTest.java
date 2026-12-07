@@ -227,6 +227,20 @@ public class RunViewLiveFlowTest {
         thread.start();
         if (!engine.chat.await(10, TimeUnit.SECONDS)) {
             Throwable cause = failure.get();
+            // Probe loopback cleartext policy from the test's own process (same app policy).
+            String probe;
+            try {
+                java.net.HttpURLConnection pc = (java.net.HttpURLConnection)
+                        new java.net.URL(engine.url() + "/probe").openConnection();
+                pc.setConnectTimeout(3000);
+                pc.setRequestMethod("POST");
+                pc.setDoOutput(true);
+                try (java.io.OutputStream pos = pc.getOutputStream()) { pos.write("x".getBytes()); }
+                probe = "status=" + pc.getResponseCode();
+            } catch (Throwable t) {
+                probe = "FAILED: " + t;
+                android.util.Log.e("RunViewLive", "cleartext probe failed", t);
+            }
             StringBuilder stacks = new StringBuilder();
             for (java.util.Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
                 if (entry.getKey().getName().contains("runview-live-turn")) {
@@ -235,6 +249,8 @@ public class RunViewLiveFlowTest {
                 }
             }
             throw new AssertionError("Live HTTP chat was not requested; url=" + engine.url()
+                    + "; probe=" + probe
+                    + "; turnNote=" + turnNote(bubble)
                     + "; thread=" + (stacks.length() == 0 ? "missing" : stacks)
                     + "; thrown=" + cause, cause);
         }
@@ -242,6 +258,19 @@ public class RunViewLiveFlowTest {
     }
 
     // ------------------------------------------------------------ assertions
+
+    /** The bubble's own record of what went wrong, so a failure names the cause. */
+    private static String turnNote(Object bubble) {
+        try {
+            Field model = bubble.getClass().getDeclaredField("model");
+            model.setAccessible(true);
+            Object message = model.get(bubble);
+            if (message == null) return "no message";
+            Field status = message.getClass().getField("status");
+            Field note = message.getClass().getField("note");
+            return String.valueOf(status.get(message)) + "/" + String.valueOf(note.get(message));
+        } catch (Throwable e) { return "unreadable (" + e + ")"; }
+    }
 
     private Object panelParent() throws Exception {
         final Object[] parent = new Object[1];
