@@ -325,9 +325,10 @@ public class RunViewLiveFlowTest {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(r);
     }
 
-    /** Reads the one-line banner straight out of the panel WebView. */
+    /** Reads the one-line banner (text + step) straight out of the panel WebView. */
     private String readNow() {
-        return readJs("(document.getElementById('nowText')||{}).textContent||''");
+        return readJs("((document.getElementById('nowText')||{}).textContent||'')"
+                + " + ' | ' + ((document.getElementById('nowStep')||{}).textContent||'')");
     }
 
     private String readJs(String expr) {
