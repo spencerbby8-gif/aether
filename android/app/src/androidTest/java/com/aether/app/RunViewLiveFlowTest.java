@@ -60,8 +60,10 @@ import java.util.concurrent.atomic.AtomicReference;
 public class RunViewLiveFlowTest {
     private static final String PKG = "com.aether.app.debug";
     private static final String SUMMARY_JS =
-            "(function(){var h=document.querySelectorAll('.summary-block h4');" +
-            "return Array.from(h).map(function(x){return x.textContent;}).join(' | ');})()";
+            "(function(){var s=document.querySelectorAll('.summary-block .sum-sec');" +
+            "return Array.from(s).map(function(x){" +
+            "var h=x.querySelector('h4');var b=x.querySelector('.sum-body');" +
+            "return (h?h.textContent:'')+' :: '+(b?b.textContent:'');}).join(' | ');})()";
     private UiDevice device;
     private File output;
     private ActivityScenario<ChatActivity> scenario;
