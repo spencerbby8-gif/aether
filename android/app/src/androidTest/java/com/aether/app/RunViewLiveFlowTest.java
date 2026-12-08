@@ -49,12 +49,12 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * Asserts the prototype contract, not internals:
  *  - the one-line banner walks the demo states (Starting / Understanding the task /
- *    Gathering information with the real tool detail / Writing / task summary /
+ *    Gathering information with the real tool detail / Writing /
  *    Run complete), and the native status line is hidden (no duplicate);
  *  - the run panel is re-attached under the NEWEST prompt bubble when a second
  *    run starts (it must not stay under the first assistant bubble);
- *  - the summary shows the prototype's sections (What I did / Errors and retries /
- *    Files / Outcome) written from the real run data.
+ *  - NO static summary ever renders: the model's answer inside the banner is
+ *    the whole summary (html contract).
  */
 @RunWith(AndroidJUnit4.class)
 public class RunViewLiveFlowTest {
@@ -126,16 +126,14 @@ public class RunViewLiveFlowTest {
             shot("live-runview-05-writing");
             engine.gate4.countDown();
 
-            // run end -> prototype END banner + prototype summary sections
+            // run end -> prototype END banner; the static summary must be
+            // GONE entirely (the model writes its summary inside the banner)
             waitBanner("Run complete", 15_000);
             assertTrue("END banner missing: " + readNow(),
                     readNow().contains("everything above happened live"));
-            String sections = waitJs(SUMMARY_JS, "What I did", 8_000);
-            assertTrue("summary sections missing: " + sections, sections.contains("Errors and retries"));
-            assertTrue("summary sections missing: " + sections, sections.contains("Files"));
-            assertTrue("summary sections missing: " + sections, sections.contains("Outcome"));
-            assertTrue("summary must be written from real data: " + sections,
-                    sections.contains("Reading file") || sections.contains("read_file"));
+            String sections = readJs(SUMMARY_JS);
+            assertTrue("static summary must never render, got: " + sections,
+                    sections.trim().isEmpty());
             shot("live-runview-06-summary");
 
             // no duplicate native status line — only the one-line banner carries state
