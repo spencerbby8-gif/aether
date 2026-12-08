@@ -448,7 +448,7 @@
       } else if (ev.id === 'w1' || kind === 'write') {
         if (writeCount + editCount > 0) {
           var sub = '\u2022 wrote ' + writeCount + ' file' + (writeCount === 1 ? '' : 's');
-          if (editCount) sub += ' \u00b7 edited ' + editCount;
+          if (editCount) sub += ' \u00b7 edited ' + editCount + ' file' + (editCount === 1 ? '' : 's');
           st.subEl.textContent = sub;
         } else {
           st.subEl.textContent = 'wrote the answer';
