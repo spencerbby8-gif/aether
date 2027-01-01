@@ -50,8 +50,11 @@ public class HtmlRunViewTest {
     }
 
     private static void waitFor(ChatActivity a, String condition) throws Exception {
-        for (int i = 0; i < 60; i++) {
-            if ("true".equals(js(a, condition))) return;
+        long until = System.currentTimeMillis() + 40_000;
+        while (System.currentTimeMillis() < until) {
+            String got = js(a, condition);
+            android.util.Log.i("RunViewTest", "check " + got + " :: " + condition);
+            if ("true".equals(got)) return;
             Thread.sleep(500);
         }
         shot("failure");

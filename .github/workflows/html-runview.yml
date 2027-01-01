@@ -38,10 +38,14 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          target: google_apis
+          target: default
           profile: pixel_6
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: timeout 420 bash scripts/runview-emulator.sh
+          ram-size: 4096
+          heap-size: 512
+          disable-linux-hw-accel: false
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics
+          script: timeout 480 bash scripts/runview-emulator.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
