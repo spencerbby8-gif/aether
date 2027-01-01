@@ -857,6 +857,15 @@ public final class EngineCore {
         /** Structured mid-task choices; never parsed out of model prose. */
         default void onQuestions(JSONObject questions) { }
         default void onNotice(String notice) { }
+
+        /** Live reasoning text, exactly as the model produced it. */
+        default void onReasoning(String text) { }
+
+        /** A tool is starting, with its full arguments (newer engines only). */
+        default void onToolCall(String name, String args) { }
+
+        /** What a tool actually returned. */
+        default void onToolResult(JSONObject result) { }
         /** A real command is blocked in the engine until this callback returns
             after posting the user's decision with respondApproval(). */
         default void onApproval(JSONObject approval) { }
@@ -1260,6 +1269,16 @@ public final class EngineCore {
                     }
                     JSONObject approvalResult = o.optJSONObject("approval_result");
                     if (approvalResult != null) listener.onApprovalResult(approvalResult);
+
+                    String reasoning = o.optString("reasoning", "");
+                    if (!reasoning.isEmpty()) listener.onReasoning(reasoning);
+                    /* Before the message: its thinking line describes the same call. */
+                    JSONObject toolCall = o.optJSONObject("tool_call");
+                    if (toolCall != null) {
+                        listener.onToolCall(toolCall.optString("name", ""), toolCall.optString("args", ""));
+                    }
+                    JSONObject toolResult = o.optJSONObject("tool_result");
+                    if (toolResult != null) listener.onToolResult(toolResult);
 
                     JSONObject msg = o.optJSONObject("message");
                     if (msg != null) {

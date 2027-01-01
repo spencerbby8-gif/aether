@@ -34,6 +34,7 @@ import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.core.view.GravityCompat;
 
 import org.json.JSONArray;
+import org.json.JSONObject;
 
 import android.content.ContentValues;
 import android.graphics.Bitmap;
@@ -107,10 +108,11 @@ public class ChatActivity extends AppCompatActivity {
     /** Files larger than this are attached but not read into the prompt. */
     /** Never read more than this off a content URI, whatever it claims. */
     private static final int READ_MAX_BYTES = 8 * 1024 * 1024;
-    /** Minimum gap between re-normalising the growing answer. */
-    private static final long RENDER_THROTTLE_MS = 70;
 
     private DrawerLayout drawer;
+    /** The transcript and run animation. */
+    private RunView runView;
+    private long lastFactAt;
     private LinearLayout msgList;
     private ScrollView scroll;
     private EditText input;
@@ -198,6 +200,7 @@ public class ChatActivity extends AppCompatActivity {
 
         drawer = findViewById(R.id.drawer);
         msgList = findViewById(R.id.msg_list);
+        setUpRunView();
         scroll = findViewById(R.id.chat_scroll);
         input = findViewById(R.id.input);
         sendBtn = findViewById(R.id.send_btn);
@@ -311,6 +314,7 @@ public class ChatActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        runView.prefs(AetherPrefs.showActivity(this), AetherPrefs.animations(this));
         updateModelSelector();
         if (current != null && current.updatedAt <= AetherPrefs.historyReset(this)) {
             current = null;
@@ -331,6 +335,7 @@ public class ChatActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (runView != null) runView.destroy();
         resolvePendingApproval(false);
         super.onDestroy();
         bg.shutdownNow();
@@ -672,56 +677,31 @@ public class ChatActivity extends AppCompatActivity {
         input.requestFocus();
     }
 
-    /** Rebuild the message list from a stored transcript. */
+    /** Rebuild the run view from a stored transcript. */
     private void renderSession(ChatSession s) {
         msgList.removeAllViews();
+        runView.clear();
         if (s.messages.isEmpty()) { showEmptyState(); return; }
+        clearEmpty();
+        runView.prefs(AetherPrefs.showActivity(this), AetherPrefs.animations(this));
+        boolean streaming = liveBubble != null && s.id.equals(liveBubble.session);
         for (ChatMessage m : s.messages) {
             if (m.isUser()) {
-                TextView body = addUserBubble(m.content);
-                if (m.attachments != null && !m.attachments.isEmpty()) addAttachmentChips(body, m.attachments);
-                attachMessageActions(body, m);
+                showUserTurn(m, true);
             } else {
-                AssistantBubble b = addAssistantBubble();
-                /* Stored lines are the engine's real operational events; the
-                   model's reasoning was never saved, so a reloaded transcript
-                   cannot resurrect it. finish() collapses the strip and stops
-                   any animation before the message is even on screen. */
-                for (String line : m.toolLines) b.activity.event(line);
-                b.activity.report = m.taskReport;
-                b.activity.finish();
-                if (m.media != null && !m.media.isEmpty()) {
-                    b.media.addAll(m.media);
-                    renderMedia(b);
-                }
-                if (m.content != null && !m.content.isEmpty()) {
-                    b.raw.append(m.content);
-                    renderAnswer(b, true);
-                    addSources(b);
-                }
-                if (ChatMessage.STATUS_ERROR.equals(m.status)) {
-                    String restoredNote = m.engine != null && m.engine.startsWith("byok:")
-                            ? m.note : EngineRouter.publicError(m.note);
-                    b.meta.setText("error" + (restoredNote != null ? " — " + restoredNote : ""));
-                    b.meta.setTextColor(getColor(R.color.aether_error));
-                    b.meta.setVisibility(View.VISIBLE);
-                } else if (ChatMessage.STATUS_STOPPED.equals(m.status)) {
-                    b.meta.setText("stopped" + (m.note != null ? " — " + m.note : ""));
-                    b.meta.setVisibility(View.VISIBLE);
-                } else if (m.engine != null || !m.toolLines.isEmpty()) {
-                    b.meta.setText(publicModelLabel(m.engine));
-                    b.meta.setVisibility(View.VISIBLE);
-                }
-                attachMessageActions(b.contentZone, m);
+                boolean live = streaming && liveBubble.model.ts == m.ts;
+                replayRun(live ? liveBubble.model : m, live);
             }
         }
-        scrollBottom();
+        /* A pending approval card belongs to the turn that is still running. */
+        if (streaming) msgList.addView(liveBubble.wrap);
     }
 
     // ------------------------------------------------------------- messages
 
     private void showEmptyState() {
         msgList.removeAllViews();
+        runView.clear();
         emptyView = null;
         if (welcomePanel != null) {
             welcomePanel.setVisibility(View.VISIBLE);
@@ -757,54 +737,11 @@ public class ChatActivity extends AppCompatActivity {
         if (gap < Ui.dp(this, 140)) scrollBottom();
     }
 
-    private TextView addUserBubble(String text) {
+    private void showUserTurn(ChatMessage m, boolean instant) {
         clearEmpty();
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Ui.dp(this, 10);
-        wrap.setLayoutParams(lp);
-
-        TextView body = Ui.tv(this, text, 15, Ui.PRIMARY);
-        body.setBackgroundResource(R.drawable.bg_bubble_out);
-        body.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.gravity = Gravity.END;
-        int side = Ui.dp(this, 40);
-        blp.setMargins(side, 0, 0, 0);
-        wrap.addView(body, blp);
-
-        TextView meta = Ui.meta(this, "You");
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mlp.gravity = Gravity.END;
-        mlp.topMargin = Ui.dp(this, 3);
-        wrap.addView(meta, mlp);
-
-        msgList.addView(wrap);
-        scrollBottom();
-        return body;
-    }
-
-    /** Attachment chips under a user bubble, so history shows what was sent. */
-    private void addAttachmentChips(TextView anchor, List<Attachment> attachments) {
-        ViewGroup parent = (ViewGroup) anchor.getParent();
-        if (parent == null) return;
-        int index = parent.indexOfChild(anchor);
-        for (Attachment a : attachments) {
-            TextView chipView = Ui.tv(this, attachmentLabel(a), 11,
-                    a.sentToEngine ? Ui.ACCENT : Ui.DIM);
-            chipView.setBackgroundResource(R.drawable.bg_tool);
-            chipView.setPadding(Ui.dp(this, 10), Ui.dp(this, 5), Ui.dp(this, 10), Ui.dp(this, 5));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.gravity = Gravity.END;
-            lp.topMargin = Ui.dp(this, 4);
-            parent.addView(chipView, index + 1, lp);
-            index++;
-        }
+        JSONArray chips = new JSONArray();
+        if (m.attachments != null) for (Attachment a : m.attachments) chips.put(attachmentLabel(a));
+        runView.user(m.content, chips, instant);
     }
 
     private String attachmentLabel(Attachment a) {
@@ -814,22 +751,6 @@ public class ChatActivity extends AppCompatActivity {
         String state = a.sentToEngine ? getString(R.string.attachment_inline)
                 : getString(R.string.attachment_not_sent);
         return a.name + " · " + size + " · " + state;
-    }
-
-    /** Long-press a message for copy and retry. */
-    private void attachMessageActions(final View anchor, final ChatMessage m) {
-        anchor.setOnLongClickListener(v -> {
-            PopupMenu menu = new PopupMenu(this, anchor);
-            menu.getMenu().add(0, 1, 0, getString(R.string.copy));
-            menu.getMenu().add(0, 2, 1, getString(R.string.retry_message));
-            menu.setOnMenuItemClickListener(item -> {
-                if (item.getItemId() == 1) { copy(m.content); return true; }
-                if (item.getItemId() == 2) { retryOf(m); return true; }
-                return false;
-            });
-            menu.show();
-            return true;
-        });
     }
 
     private void copy(String text) {
@@ -854,35 +775,33 @@ public class ChatActivity extends AppCompatActivity {
         send(prompt, null);
     }
 
-    /** Holds the live assistant bubble and its zones. */
+    /** One live assistant turn. */
     private static final class AssistantBubble {
+        /** Holds this turn's approval card; the rest is drawn by the run view. */
         LinearLayout wrap;
-        LinearLayout toolZone;
-        TextView content;
-        TextView notice;
-        /** True while the shown notice promises a command that has not started. */
-        boolean commandPendingNotice;
-        TextView meta;
-        /** Answer zone: one text view while streaming, styled segments after. */
-        LinearLayout contentZone;
-        /** Real sources this turn used, rendered only when there are any. */
-        LinearLayout sources;
-        /** Images and voice clips the engine generated, with a save action. */
-        LinearLayout mediaZone;
+        /** The generated media already shown, and saved with the message. */
         final List<MediaItem> media = new ArrayList<>();
-        /** Compact activity strip, driven only by real engine events. */
-        ActivityPanel activity;
-        boolean hasContent = false;
+        /** Real engine events only, for the task record. */
+        final ActivityLog activity = new ActivityLog();
         /** Shape of the request sent, captured where it is in scope so the
             failure report can include it. Counts and roles only. */
         String reqShape = "";
         /** Raw text exactly as the engine sent it. */
         final StringBuilder raw = new StringBuilder();
-        long lastRender = 0L;
         /** Model message this bubble is filling, so it can be persisted. */
         ChatMessage model;
         String session = "default";
         List<Attachment> attachments = new ArrayList<>();
+        /** Set when the engine sent a structured tool call for the next line. */
+        boolean structuredCall;
+        boolean ended;
+    }
+
+    private static final class ActivityLog {
+        final AgentActivity model = new AgentActivity();
+        boolean event(String raw) { return model.feed(raw); }
+        void writing() { model.noteContent(); }
+        void finish() { model.finish(); }
     }
 
     private AssistantBubble addAssistantBubble() {
@@ -890,71 +809,136 @@ public class ChatActivity extends AppCompatActivity {
         AssistantBubble b = new AssistantBubble();
         b.wrap = new LinearLayout(this);
         b.wrap.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Ui.dp(this, 10);
-        b.wrap.setLayoutParams(lp);
-
-        /* Activity first and compact: one line above the answer, never a log. */
-        b.activity = new ActivityPanel();
-        b.wrap.addView(b.activity.card);
-        b.wrap.addView(b.activity.list);
-
-        /* The answer zone -- the visual focus of the turn. */
-        b.contentZone = new LinearLayout(this);
-        b.contentZone.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams cz = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cz.topMargin = Ui.dp(this, 8);
-        b.contentZone.setVisibility(View.GONE);      // appears with the first real token
-        b.wrap.addView(b.contentZone, cz);
-
-        b.content = Ui.tv(this, "", 15, Ui.PRIMARY);
-        b.content.setBackgroundResource(R.drawable.bg_bubble_in);
-        b.content.setPadding(Ui.dp(this, 14), Ui.dp(this, 11), Ui.dp(this, 14), Ui.dp(this, 11));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.gravity = Gravity.START;
-        clp.setMargins(0, 0, Ui.dp(this, 40), 0);
-        b.contentZone.addView(b.content, clp);
-
-        /* Generated media, above the sources: a picture or a voice clip the
-           user can open or save. Empty until the engine reports one. */
-        b.mediaZone = new LinearLayout(this);
-        b.mediaZone.setOrientation(LinearLayout.VERTICAL);
-        b.mediaZone.setVisibility(View.GONE);
-        LinearLayout.LayoutParams mz = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mz.topMargin = Ui.dp(this, 8);
-        b.wrap.addView(b.mediaZone, mz);
-
-        /* App-level notices (an engine waking, for example). Not agent activity. */
-        b.notice = Ui.tv(this, "", 12, Ui.DIM);
-        b.notice.setVisibility(View.GONE);
-        LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nl.topMargin = Ui.dp(this, 6);
-        b.wrap.addView(b.notice, nl);
-
-        /* Sources, only when the turn really used any. */
-        b.sources = new LinearLayout(this);
-        b.sources.setOrientation(LinearLayout.VERTICAL);
-        b.sources.setVisibility(View.GONE);
-        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sl.topMargin = Ui.dp(this, 6);
-        b.wrap.addView(b.sources, sl);
-
-        b.meta = Ui.meta(this, "");
-        b.meta.setVisibility(View.GONE);
-        LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ml.topMargin = Ui.dp(this, 4);
-        b.wrap.addView(b.meta, ml);
-
         msgList.addView(b.wrap);
-        scrollBottom();
         return b;
+    }
+
+    // ------------------------------------------------------------- run view
+
+    private void setUpRunView() {
+        runView = findViewById(R.id.run_view);
+        msgList.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+            @Override public void onChildViewAdded(View parent, View child) {
+                if (child instanceof ViewGroup) {
+                    ((ViewGroup) child).setOnHierarchyChangeListener(this);
+                }
+                showTray();
+            }
+            @Override public void onChildViewRemoved(View parent, View child) { showTray(); }
+        });
+        runView.setHost(new RunView.Host() {
+            @Override public void onRetry(String key) {
+                ChatMessage m = messageFor(key);
+                if (m != null) retryOf(m);
+            }
+            @Override public void onCopy(String key) {
+                ChatMessage m = messageFor(key);
+                if (m != null) copy(m.content);
+            }
+            @Override public void onOpenUrl(String url) { openSource(url); }
+            @Override public void onSaveMedia(String url) { saveShownMedia(url); }
+            @Override public void onPageLost() { if (current != null) renderSession(current); }
+        });
+    }
+
+    /** The card tray takes space only while some turn has a card in it. */
+    private void showTray() {
+        msgList.post(() -> {
+            boolean any = false;
+            for (int i = 0; i < msgList.getChildCount(); i++) {
+                View v = msgList.getChildAt(i);
+                any |= !(v instanceof ViewGroup) || ((ViewGroup) v).getChildCount() > 0;
+            }
+            scroll.setVisibility(any ? View.VISIBLE : View.GONE);
+        });
+    }
+
+    private static String keyOf(ChatMessage m) { return "m" + m.ts; }
+
+    private ChatMessage messageFor(String key) {
+        if (current == null) return null;
+        for (ChatMessage m : current.messages) {
+            if (!m.isUser() && keyOf(m).equals(key)) return m;
+        }
+        return null;
+    }
+
+    private boolean onScreen(AssistantBubble b) {
+        return current != null && b.session.equals(current.id);
+    }
+
+    private static JSONObject fact(String type, Object... pairs) {
+        JSONObject f = new JSONObject();
+        try {
+            f.put("t", type).put("at", System.currentTimeMillis());
+            for (int i = 0; i + 1 < pairs.length; i += 2) f.put((String) pairs[i], pairs[i + 1]);
+        } catch (Exception ignored) { }
+        return f;
+    }
+
+    /** Record one real event and show it. UI thread only. */
+    private void emit(AssistantBubble b, String type, Object... pairs) {
+        if (b.model == null || b.ended) return;
+        JSONObject f = fact(type, pairs);
+        lastFactAt = System.currentTimeMillis();
+        b.model.addRun(f);
+        if (onScreen(b)) runView.fact(keyOf(b.model), f, false);
+    }
+
+    private void finishRun(AssistantBubble b, String status, String error) {
+        if (b.model == null || b.ended) return;
+        String engine = publicModelLabel(b.model.engine);
+        emit(b, "end", "status", status, "error", error == null ? "" : error,
+                "model", engine, "source", engine,
+                "content", b.model.content == null ? "" : b.model.content);
+        b.ended = true;
+    }
+
+    private void showMedia(ChatMessage m, MediaItem item, boolean instant) {
+        String url = mediaUrl(item);
+        if (url == null) return;
+        runView.fact(keyOf(m), fact("media", "kind", item.isAudio() ? "audio" : "image", "url", url), instant);
+    }
+
+    private void saveShownMedia(String url) {
+        if (current == null) return;
+        for (ChatMessage m : current.messages) {
+            if (m.media == null) continue;
+            for (MediaItem item : m.media) {
+                if (url.equals(mediaUrl(item))) {
+                    saveMedia(item, new TextView(this), new TextView(this));
+                    return;
+                }
+            }
+        }
+    }
+
+    private void replayRun(ChatMessage m, boolean live) {
+        String key = keyOf(m);
+        boolean ended = false;
+        if (!m.run.isEmpty()) {
+            for (JSONObject f : m.run) {
+                runView.fact(key, f, true);
+                ended |= "end".equals(f.optString("t"));
+            }
+        } else {
+            /* A chat saved before the run view: its real tool lines and answer. */
+            for (String line : m.toolLines) runView.fact(key, fact("think", "text", line), true);
+            if (m.content != null && !m.content.isEmpty()) {
+                runView.fact(key, fact("delta", "text", m.content), true);
+            }
+        }
+        if (m.media != null) for (MediaItem item : m.media) showMedia(m, item, true);
+        if (!ended && !live) {
+            boolean failed = ChatMessage.STATUS_ERROR.equals(m.status);
+            String note = m.note == null ? "" : m.engine != null && m.engine.startsWith("byok:")
+                    ? m.note : EngineRouter.publicError(m.note);
+            String status = failed ? "error"
+                    : ChatMessage.STATUS_STOPPED.equals(m.status) || !m.run.isEmpty() ? "stopped" : "ok";
+            String engine = publicModelLabel(m.engine);
+            runView.fact(key, fact("end", "status", status, "error", note,
+                    "model", engine, "source", engine), true);
+        }
     }
 
     private static final class PendingCommandApproval {
@@ -1044,203 +1028,20 @@ public class ChatActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cp.bottomMargin = Ui.dp(this, 8);
         bubble.wrap.addView(card, 0, cp);
+        emit(bubble, "approval", "command", request.optString("command"));
         View.OnClickListener decision = v -> {
             boolean approved = v == approve;
             if (!pending.decide(approved)) return;
             bubble.wrap.removeView(card);
-            bubble.commandPendingNotice = approved;
-            pushNotice(bubble, approved ? "Command approved once · waiting for the engine to start it."
-                    : "Command denied · it was not executed.");
+            emit(bubble, "approved", "ok", approved);
         };
         deny.setOnClickListener(decision);
         approve.setOnClickListener(decision);
         scrollBottom();
     }
 
-    /**
-     * The compact activity strip above an answer.
-     *
-     * One line while the turn runs, a summary when it ends, and expandable to
-     * the steps the engine actually reported. Everything here is driven by real
-     * events: {@link AgentActivity} rejects anything it does not recognise --
-     * including the model's own reasoning, which the kernel streams as a
-     * thinking event -- so the strip can only ever describe work that happened.
-     *
-     * The pulse is started when an event arrives and cancelled when the turn
-     * ends, so a finished message never animates and a stuck turn never looks
-     * idle.
-     */
-    private final class ActivityPanel {
-        final LinearLayout card = new LinearLayout(ChatActivity.this);
-        final LinearLayout list = new LinearLayout(ChatActivity.this);
-        final AgentPulseView pulseView = new AgentPulseView(ChatActivity.this);
-        final TextView label = Ui.tv(ChatActivity.this, "", 13, Ui.DIM);
-        final TextView chevron = Ui.tv(ChatActivity.this, "", 13, Ui.DIM);
-        final AgentActivity model = new AgentActivity();
-        String report;
-        private boolean running;
-        private boolean expanded;
-        private int detailIndex = -1;
-
-        ActivityPanel() {
-            card.setOrientation(LinearLayout.HORIZONTAL);
-            card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setBackgroundResource(R.drawable.bg_activity);
-            int px = Ui.dp(ChatActivity.this, 14), py = Ui.dp(ChatActivity.this, 12);
-            card.setPadding(px, py, px, py);
-            card.setLayoutParams(new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            card.setVisibility(View.GONE);
-
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                    Ui.dp(ChatActivity.this, 28), Ui.dp(ChatActivity.this, 22));
-            dlp.rightMargin = Ui.dp(ChatActivity.this, 8);
-            pulseView.setLayoutParams(dlp);
-            card.addView(pulseView);
-            label.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            label.setMaxLines(2);
-            card.addView(label, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            chevron.setPadding(Ui.dp(ChatActivity.this, 10), 0, 0, 0);
-            card.addView(chevron);
-            card.setOnClickListener(v -> toggle());
-
-            list.setOrientation(LinearLayout.VERTICAL);
-            list.setVisibility(View.GONE);
-            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            llp.topMargin = Ui.dp(ChatActivity.this, 6);
-            list.setLayoutParams(llp);
-
-        }
-
-        boolean event(String raw) {
-            AgentActivity.Step wasOpen = model.open();
-            if (!model.feed(raw)) return false;
-            running = true;
-            AgentActivity.Step open = model.open();
-            if (open != null) {
-                detailIndex = model.steps().indexOf(open);
-                if (AetherPrefs.showActivity(ChatActivity.this)) expanded = true;
-            } else {
-                detailIndex = -1;
-                // A finished command folds immediately. The next real action
-                // opens its own banner instead of leaving old output expanded.
-                if (wasOpen != null) expanded = false;
-                else if (model.hasReasoning() && AetherPrefs.showActivity(ChatActivity.this)) expanded = true;
-            }
-            card.setVisibility(AetherPrefs.showActivity(ChatActivity.this) ? View.VISIBLE : View.GONE);
-            pulseView.setRunning(AetherPrefs.animations(ChatActivity.this));
-            render();
-            return true;
-        }
-
-        void writing() { model.noteContent(); render(); }
-
-        void finish() {
-            model.finish();
-            running = false;
-            expanded = false;
-            detailIndex = -1;
-            pulseView.setRunning(false);
-            render();
-        }
-
-        void toggle() {
-            if (!model.hasSteps() && !model.hasReasoning() && (report == null || report.isEmpty())) return;
-            expanded = !expanded;
-            render();
-        }
-
-        private void render() {
-            if (!AetherPrefs.showActivity(ChatActivity.this)) {
-                card.setVisibility(View.GONE);
-                list.setVisibility(View.GONE);
-                return;
-            }
-            String text;
-            if (running) {
-                AgentActivity.Step open = model.open();
-                text = open != null && !open.detail.isEmpty() && !"run_command".equals(open.tool)
-                        ? open.label + " · " + open.detail : model.labelNow();
-            } else {
-                text = model.summary();
-                if (text.isEmpty() && report != null && !report.isEmpty()) text = "View task summary";
-            }
-            label.setText(text);
-            label.setTextColor(getColor(running ? Ui.ACCENT : Ui.DIM));
-            boolean detail = model.hasSteps() || model.hasReasoning() || (report != null && !report.isEmpty());
-            chevron.setText(detail ? (expanded ? "⌃" : "⌄") : "");
-            chevron.setVisibility(detail ? View.VISIBLE : View.GONE);
-            card.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
-            boolean show = expanded && detail;
-            list.setVisibility(show ? View.VISIBLE : View.GONE);
-            if (show) {
-                renderList();
-                if (AetherPrefs.animations(ChatActivity.this) && list.getAlpha() < 1f) {
-                    list.animate().alpha(1f).translationY(0f).setDuration(180).start();
-                }
-            }
-        }
-
-        private void renderList() {
-            list.removeAllViews();
-            // Grouped, layered, and driven only by steps the engine reported.
-            java.util.List<AgentRun.Phase> phases = AgentRun.of(model.steps(), model.hasReasoning(), running);
-            if (!phases.isEmpty()) {
-                AgentTimelineView timeline = new AgentTimelineView(ChatActivity.this,
-                        running && AetherPrefs.animations(ChatActivity.this),
-                        url -> openSource(url));
-                timeline.bind(phases, running);
-                list.addView(timeline, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            }
-            if (report != null && !report.isEmpty()) {
-                TextView heading = Ui.tv(ChatActivity.this, "TASK SUMMARY", 10, Ui.DIM);
-                heading.setLetterSpacing(.1f);
-                heading.setPadding(Ui.dp(ChatActivity.this, 4), Ui.dp(ChatActivity.this, 14), 0,
-                        Ui.dp(ChatActivity.this, 5));
-                list.addView(heading);
-                for (String rawLine : report.split("\n")) {
-                    if (rawLine.trim().isEmpty()) continue;
-                    TextView rr = Ui.tv(ChatActivity.this, humanReportLine(rawLine.trim()), 11, Ui.DIM);
-                    rr.setPadding(Ui.dp(ChatActivity.this, 12), Ui.dp(ChatActivity.this, 2), 0, 0);
-                    list.addView(rr);
-                }
-            }
-        }
-
-        private String iconFor(String tool) {
-            if ("web_search".equals(tool)) return "⌕";
-            if ("fetch_page".equals(tool) || "crawl_site".equals(tool) || "browser".equals(tool)) return "↗";
-            if ("run_command".equals(tool)) return "›";
-            if ("generate_image".equals(tool) || "generate_voice".equals(tool)) return "✦";
-            return "•";
-        }
-
-        private String humanReportLine(String line) {
-            return line.replace("State: COMPLETED", "Status: Finished")
-                    .replace("State: FAILED", "Status: Needs attention")
-                    .replace("State: CANCELLED", "Status: Stopped")
-                    .replace("EXECUTING", "In progress")
-                    .replace("NOT FINISHED.", "Not finished.")
-                    .replace("FAILED", "Needs attention")
-                    .replace("RUNNING", "In progress");
-        }
-    }
-
-    /** True once the panel has a real run_command step, running or finished. */
-    private static boolean mentionsCommand(ActivityPanel panel) {
-        for (AgentActivity.Step step : panel.model.steps()) {
-            if ("run_command".equals(step.tool)) return true;
-        }
-        return false;
-    }
-
-    private void hideNotice(AssistantBubble b) {
-        if (b.notice == null) return;
-        b.notice.setText("");
-        b.notice.setVisibility(View.GONE);
+    private void pushNotice(AssistantBubble b, String text) {
+        emit(b, "notice", "text", text);
     }
 
     private void openSource(String url) {
@@ -1248,228 +1049,6 @@ public class ChatActivity extends AppCompatActivity {
         catch (Exception e) { toast("No app is available to open this source."); }
     }
 
-    /** A notice from the app rather than the agent -- an engine waking, say. */
-    private void pushNotice(AssistantBubble b, String text) {
-        if (b.notice == null) return;
-        b.notice.setText(text);
-        b.notice.setVisibility(View.VISIBLE);
-    }
-
-    /**
-     * Render the answer. The first real token is drawn immediately -- waiting
-     * for a throttle tick on the first token is what makes a reply feel slow --
-     * and later ones are throttled so a long reply stays smooth.
-     */
-    private void renderAnswer(AssistantBubble b, boolean force) {
-        long now = System.currentTimeMillis();
-        boolean first = !b.hasContent;
-        if (!force && !first && now - b.lastRender < RENDER_THROTTLE_MS) return;
-        b.lastRender = now;
-        String clean = TextNormalizer.normalize(b.raw.toString());
-        if (clean.isEmpty()) return;
-        if (first) {
-            b.hasContent = true;
-            b.contentZone.setVisibility(View.VISIBLE);
-            b.activity.writing();
-        }
-        /* While tokens arrive, one TextView is the cheapest thing that can be
-           updated fourteen times a second. Fenced code is laid out once, when
-           the turn ends: rebuilding a scroll view per token would stutter. */
-        if (!force) {
-            b.content.setVisibility(View.VISIBLE);
-            b.content.setText(clean);
-            followIfAtBottom();
-            return;
-        }
-        /* Split the RAW text, not `clean`: TextNormalizer has already deleted
-           the ``` fences by the time we get here, so splitting its output
-           finds no code and every answer renders as flat prose. */
-        List<AnswerBlocks.Block> blocks = AnswerBlocks.split(b.raw.toString());
-        boolean anyCode = false;
-        for (AnswerBlocks.Block bl : blocks) if (bl.code) { anyCode = true; break; }
-        if (!anyCode) {
-            b.content.setVisibility(View.VISIBLE);
-            b.content.setText(clean);
-        } else {
-            b.content.setVisibility(View.GONE);
-            b.contentZone.removeAllViews();
-            LinearLayout cardv = new LinearLayout(this);
-            cardv.setOrientation(LinearLayout.VERTICAL);
-            cardv.setBackgroundResource(R.drawable.bg_bubble_in);
-            cardv.setPadding(Ui.dp(this, 14), Ui.dp(this, 11), Ui.dp(this, 14), Ui.dp(this, 11));
-            for (AnswerBlocks.Block bl : blocks) {
-                cardv.addView(bl.code ? codeBlock(bl.text) : textBlock(bl.text));
-            }
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            clp.gravity = Gravity.START;
-            clp.setMargins(0, 0, Ui.dp(this, 40), 0);
-            b.contentZone.addView(cardv, clp);
-        }
-        followIfAtBottom();
-    }
-
-    private View codeBlock(String code) {
-        TextView t = Ui.tv(this, code, 12.5f, Ui.PRIMARY);
-        t.setTypeface(Ui.mono(this));
-        t.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
-        t.setHorizontallyScrolling(true);        // code keeps its shape
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        hsv.setBackgroundResource(R.drawable.bg_code);
-        hsv.setHorizontalScrollBarEnabled(false);
-        hsv.addView(t);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Ui.dp(this, 6);
-        hsv.setLayoutParams(lp);
-        return hsv;
-    }
-
-    private View textBlock(String text) {
-        TextView t = Ui.tv(this, text, 15, Ui.PRIMARY);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Ui.dp(this, 4);
-        t.setLayoutParams(lp);
-        return t;
-    }
-
-    private static final java.util.regex.Pattern URL_RE =
-            java.util.regex.Pattern.compile("https?://[^\\s)\\]>]+");
-
-    /**
-     * Compact source cards for the URLs this turn really touched: the ones the
-     * engine fetched, plus any the answer cites. The host is shown, the full
-     * link is kept and opens on tap -- the evidence survives, the plumbing
-     * does not.
-     */
-    private void addSources(AssistantBubble b) {
-        LinkedHashSet<String> urls = new LinkedHashSet<>(b.activity.model.sources());
-        java.util.regex.Matcher m = URL_RE.matcher(b.raw.toString());
-        while (m.find() && urls.size() < 6) urls.add(m.group());
-        if (urls.isEmpty()) return;
-        b.sources.removeAllViews();
-        TextView head = Ui.tv(this, "Sources", 10, Ui.DIM);
-        b.sources.addView(head);
-        int n = 0;
-        for (final String u : urls) {
-            if (n++ >= 4) break;
-            String host = AgentActivity.host(u);
-            TextView row = Ui.tv(this, "↗  " + host + "\n" + u, 11, Ui.ACCENT);
-            row.setBackgroundResource(R.drawable.bg_settings_row);
-            row.setPadding(Ui.dp(this, 13), Ui.dp(this, 10), Ui.dp(this, 13), Ui.dp(this, 10));
-            row.setMaxLines(3);
-            row.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-            row.setOnClickListener(v -> openSource(u));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = Ui.dp(this, 4);
-            b.sources.addView(row, lp);
-        }
-        b.sources.setVisibility(AetherPrefs.expandSources(this) ? View.VISIBLE : View.GONE);
-    }
-
-    // ------------------------------------------------- generated media
-
-    /**
-     * Render the images and voice clips the engine produced this turn.
-     *
-     * Each one gets its own card with a save action, because a URL in the
-     * transcript is not something a phone user can keep: the tunnel that
-     * served it goes away when the engine shuts down.
-     */
-    private void renderMedia(AssistantBubble b) {
-        b.mediaZone.removeAllViews();
-        if (b.media.isEmpty()) {
-            b.mediaZone.setVisibility(View.GONE);
-            return;
-        }
-        for (MediaItem item : b.media) b.mediaZone.addView(mediaCard(item));
-        b.mediaZone.setVisibility(View.VISIBLE);
-    }
-
-    private View mediaCard(final MediaItem item) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundResource(R.drawable.bg_card);
-        card.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
-
-        final TextView status = Ui.tv(this, "", 11, Ui.DIM);
-
-        if (item.isImage()) {
-            final ImageView iv = new ImageView(this);
-            iv.setAdjustViewBounds(true);
-            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 190));
-            card.addView(iv, ilp);
-            loadImage(mediaUrl(item), iv, status);
-        }
-
-        /* An image the agent FOUND is not one it MADE, and the reader is
-           entitled to know which. The host is the attribution; "Open" still
-           goes to the original page, so the source stays reachable. */
-        String label = "web".equals(item.source)
-                ? "found on the web \u00b7 " + AgentActivity.host(item.url)
-                : item.suggestedName();
-        TextView title = Ui.tv(this,
-                (item.isAudio() ? "\u266a  Voice clip  " : "\u25a2  Image  ") + label,
-                12, Ui.PRIMARY);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.topMargin = Ui.dp(this, item.isImage() ? 8 : 0);
-        card.addView(title, tlp);
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.topMargin = Ui.dp(this, 8);
-
-        TextView save = Ui.tv(this, item.savedName != null ? "\u2713 Saved" : "\u2193 Save",
-                12, Ui.ACCENT);
-        save.setBackgroundResource(R.drawable.bg_pill_ghost);
-        save.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
-        save.setOnClickListener(v -> saveMedia(item, save, status));
-        row.addView(save);
-
-        TextView open = Ui.tv(this, "Open", 12, Ui.DIM);
-        open.setBackgroundResource(R.drawable.bg_pill_ghost);
-        open.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
-        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        olp.leftMargin = Ui.dp(this, 6);
-        open.setOnClickListener(v -> {
-            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(mediaUrl(item)))); }
-            catch (Exception e) { toast("Nothing on this phone can open that file"); }
-        });
-        row.addView(open, olp);
-
-        card.addView(row, rlp);
-
-        if (item.savedName != null) status.setText("saved as " + item.savedName);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = Ui.dp(this, 6);
-        card.addView(status, slp);
-
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = Ui.dp(this, 6);
-        clp.rightMargin = Ui.dp(this, 40);
-        card.setLayoutParams(clp);
-        return card;
-    }
-
-    /**
-     * The URL to load a media item from right now.
-     *
-     * Generated files live on an engine behind a quick tunnel, and that hostname
-     * changes on every restart, so the URL stored with an old message goes dead
-     * while the file is still there. Rebasing the path onto whichever engine is
-     * live now is what makes last week's image load again instead of showing a
-     * broken card. Web media is left alone: only engine-hosted files move.
-     */
     private String mediaUrl(MediaItem item) {
         String stored = item.url;
         if (stored == null) return null;
@@ -1483,36 +1062,6 @@ public class ChatActivity extends AppCompatActivity {
             }
         }
         return stored;
-    }
-
-    /** Decode off the UI thread; a full-size image must not stall the list. */
-    private void loadImage(final String url, final ImageView into, final TextView status) {
-        status.setText("loading image\u2026");
-        mediaExec.execute(() -> {
-            try {
-                byte[] data = EngineCore.fetch(url, 90_000);
-                BitmapFactory.Options probe = new BitmapFactory.Options();
-                probe.inJustDecodeBounds = true;
-                BitmapFactory.decodeByteArray(data, 0, data.length, probe);
-                int sample = 1;
-                while (probe.outWidth / (sample * 2) >= 1400
-                        && probe.outHeight / (sample * 2) >= 1400) sample *= 2;
-                BitmapFactory.Options opt = new BitmapFactory.Options();
-                opt.inSampleSize = sample;
-                final Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length, opt);
-                ui.post(() -> {
-                    if (bmp == null) {
-                        status.setText("image could not be decoded");
-                        return;
-                    }
-                    into.setImageBitmap(bmp);
-                    status.setText("");
-                });
-            } catch (Exception e) {
-                ui.post(() -> status.setText("image unavailable: "
-                        + EngineCore.scrubUrls(String.valueOf(e.getMessage()))));
-            }
-        });
     }
 
     private void saveMedia(final MediaItem item, final TextView button, final TextView status) {
@@ -1583,32 +1132,6 @@ public class ChatActivity extends AppCompatActivity {
             fos.write(data);
         }
         return f.getAbsolutePath();
-    }
-
-    private void onError(String text, String prompt) {
-        TextView row = Ui.tv(this, text, 13, Ui.ERROR);
-        row.setBackgroundResource(R.drawable.bg_card);
-        row.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Ui.dp(this, 10);
-        msgList.addView(row, lp);
-
-        TextView retry = new TextView(this);
-        retry.setText(getString(R.string.retry));
-        retry.setTextColor(getColor(R.color.aether_accent));
-        retry.setTextSize(13);
-        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rl.topMargin = Ui.dp(this, 6);
-        retry.setPadding(Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4));
-        retry.setOnClickListener(v -> {
-            msgList.removeView(retry);
-            msgList.removeView(row);
-            send(prompt, null);
-        });
-        msgList.addView(retry, rl);
-        scrollBottom();
     }
 
     private void showErrorGlobal(String text) {
@@ -1843,19 +1366,18 @@ public class ChatActivity extends AppCompatActivity {
            rather than replaced, so "and now deploy it" stays the same job. */
         TaskTracker.begin(current, prompt);
 
-        TextView userBody = addUserBubble(prompt);
-        if (attachments != null && !attachments.isEmpty()) {
-            addAttachmentChips(userBody, attachments);
-        }
-        attachMessageActions(userBody, userMsg);
+        runView.prefs(AetherPrefs.showActivity(this), AetherPrefs.animations(this));
+        showUserTurn(userMsg, false);
 
         final AssistantBubble b = addAssistantBubble();
         ChatMessage model = new ChatMessage(ChatMessage.ROLE_ASSISTANT);
         b.model = model;
         b.attachments = userMsg.attachments;
         b.session = current.id;
+        /* The run view keys each turn by its timestamp: keep it unique. */
+        if (model.ts <= userMsg.ts) model.ts = userMsg.ts + 1;
         current.messages.add(model);
-        attachMessageActions(b.contentZone, model);
+        emit(b, "begin");
 
         liveBubble = b;
         turnStart = System.currentTimeMillis();
@@ -1887,7 +1409,7 @@ public class ChatActivity extends AppCompatActivity {
                     ui.post(() -> {
                         setStreaming(false);
                         markError(model, message);
-                        onError(message, prompt);
+                        finishRun(b, "error", message);
                         persist();
                     });
                 }
@@ -1898,7 +1420,7 @@ public class ChatActivity extends AppCompatActivity {
                 ui.post(() -> {
                     setStreaming(false);
                     markError(model, "fleet credentials are not configured in this build");
-                    onError("Aether Uncensored is not configured in this build. Add a personal provider in Settings or install a fleet-enabled build.", prompt);
+                    finishRun(b, "error", "Aether Uncensored is not configured in this build. Add a personal provider in Settings or install a fleet-enabled build.");
                     persist();
                 });
                 return;
@@ -1935,7 +1457,7 @@ public class ChatActivity extends AppCompatActivity {
             ui.post(() -> {
                 setStreaming(false);
                 markError(model, failure);
-                onError(failure, prompt);
+                finishRun(b, "error", failure);
                 persist();
             });
         });
@@ -1954,9 +1476,12 @@ public class ChatActivity extends AppCompatActivity {
         ByokClient.chat(connection, selectedModel, history, wire, options, cancel,
                 new EngineCore.ChatListener() {
                     @Override public void onThinking(String text) { }
+                    @Override public void onReasoning(String text) {
+                        ui.post(() -> emit(b, "reason", "text", text));
+                    }
                     @Override public void onContent(String text) {
                         b.raw.append(text);
-                        ui.post(() -> renderAnswer(b, false));
+                        ui.post(() -> onAnswerText(b, text));
                     }
                     @Override public void onDone(boolean ok, String error) {
                         finalizeTurn(b, prompt, ok, error, System.currentTimeMillis() - started);
@@ -2084,29 +1609,41 @@ public class ChatActivity extends AppCompatActivity {
                 discussion, cancel, new EngineCore.ChatListener() {
                     @Override public void onThinking(String t) {
                         ui.post(() -> {
-                            /* Only real operational events are shown or saved.
-                               The kernel also streams the model's own reasoning
-                               as a thinking event; AgentActivity rejects it and
-                               it is dropped here rather than stored. */
-                            if (b.activity.event(t)) {
-                                /* "Waiting for the engine to start it" is only
-                                   true until the engine reports the command.
-                                   Leaving it there after completion states
-                                   something that is no longer happening. */
-                                if (b.commandPendingNotice && mentionsCommand(b.activity)) {
-                                    b.commandPendingNotice = false;
-                                    hideNotice(b);
-                                }
-                                if (b.model != null) b.model.toolLines.add(TextNormalizer.normalize(t));
+                            /* The run view shows every line verbatim, reasoning
+                               included. The task record still accepts only
+                               operational events. */
+                            boolean duplicate = b.structuredCall && t.startsWith("\uD83D\uDEE0");
+                            if (duplicate) b.structuredCall = false;
+                            else emit(b, "think", "text", t);
+                            if (b.activity.event(t) && b.model != null) {
+                                b.model.toolLines.add(TextNormalizer.normalize(t));
                             }
                         });
                     }
+                    @Override public void onReasoning(String t) {
+                        ui.post(() -> emit(b, "reason", "text", t));
+                    }
+                    @Override public void onToolCall(String name, String args) {
+                        ui.post(() -> {
+                            b.structuredCall = true;
+                            emit(b, "call", "name", name, "args", args);
+                        });
+                    }
+                    @Override public void onToolResult(org.json.JSONObject r) {
+                        final String tool = r.optString("tool");
+                        final boolean good = r.optBoolean("ok", true);
+                        final String out = r.optString("raw").replaceAll("(?i)bearer\\s+\\S+", "credential hidden");
+                        ui.post(() -> emit(b, "result", "tool", tool, "ok", good, "raw", out));
+                    }
                     @Override public void onContent(String t) {
                         b.raw.append(t);
-                        ui.post(() -> renderAnswer(b, false));
+                        ui.post(() -> onAnswerText(b, t));
                     }
                     @Override public void onQuestions(org.json.JSONObject questions) {
-                        ui.post(() -> showAgentQuestions(questions));
+                        ui.post(() -> {
+                            emit(b, "question");
+                            showAgentQuestions(questions);
+                        });
                     }
                     @Override public void onApproval(org.json.JSONObject approval) {
                         awaitCommandApproval(b, approval, url);
@@ -2130,7 +1667,7 @@ public class ChatActivity extends AppCompatActivity {
                                 b.model.media.add(item);
                             }
                             b.media.add(item);
-                            renderMedia(b);
+                            if (b.model != null && onScreen(b)) showMedia(b.model, item, false);
                             persist();
                         });
                     }
@@ -2156,8 +1693,8 @@ public class ChatActivity extends AppCompatActivity {
             java.util.Set<String> tried = new java.util.HashSet<>(attempted);
             EngineRouter.Decision next = EngineRouter.failoverFrom(from, pollStates(), tried);
             if (next.ok()) {
-                ui.post(() -> pushNotice(b, "The fleet connection dropped (" + reason + ") after "
-                        + partial + " chars — " + ModelPrefs.AETHER_LABEL
+                ui.post(() -> emit(b, "failover", "reason", "The fleet connection dropped (" + reason
+                        + ") after " + partial + " chars. " + ModelPrefs.AETHER_LABEL
                         + " is continuing the same task with automatic fallback."));
                 forget();
                 remember(next.slot, next.url);
@@ -2245,6 +1782,11 @@ public class ChatActivity extends AppCompatActivity {
     }
 
     /** Every turn ends here, exactly once, on the UI thread. */
+    private void onAnswerText(AssistantBubble b, String text) {
+        b.activity.writing();
+        emit(b, "delta", "text", text);
+    }
+
     private void finalizeTurn(final AssistantBubble b, final String prompt,
                               final boolean ok, final String err, final long ms) {
         ui.post(() -> {
@@ -2261,6 +1803,7 @@ public class ChatActivity extends AppCompatActivity {
                     b.model.status = ChatMessage.STATUS_STOPPED;
                     b.model.note = "mode changed · continuing in a new request";
                 }
+                finishRun(b, "stopped", "");
                 if (current != null && !current.messages.isEmpty()
                         && current.messages.get(current.messages.size() - 1) == b.model) {
                     current.messages.remove(current.messages.size() - 1);
@@ -2304,12 +1847,14 @@ public class ChatActivity extends AppCompatActivity {
                 if (added > 0) {
                     b.raw.setLength(0);
                     b.raw.append(WebImages.strip(answerText));
-                    renderMedia(b);
+                    if (b.model != null && onScreen(b)) {
+                        for (int i = b.media.size() - added; i < b.media.size(); i++) {
+                            showMedia(b.model, b.media.get(i), false);
+                        }
+                    }
                 }
             }
 
-            renderAnswer(b, true);
-            addSources(b);
             if (b.model != null) {
                 b.model.content = TextNormalizer.normalize(b.raw.toString());
             }
@@ -2335,7 +1880,6 @@ public class ChatActivity extends AppCompatActivity {
                         != TaskRecord.Phase.COMPLETED) {
                     String rep = current.task.finalReport();
                     b.model.taskReport = rep;
-                    b.activity.report = rep;
                 }
             }
             if (!ok && "cancelled".equals(err)) {
@@ -2343,8 +1887,7 @@ public class ChatActivity extends AppCompatActivity {
                     b.model.status = ChatMessage.STATUS_STOPPED;
                     b.model.note = "stopped after " + (ms / 1000) + "s";
                 }
-                b.meta.setText("stopped after " + (ms / 1000) + "s");
-                b.meta.setVisibility(View.VISIBLE);
+                finishRun(b, "stopped", "");
             } else if (!ok) {
                 forget();     // a failed engine must not be reused next message
                 boolean byok = byokTurn;
@@ -2352,12 +1895,10 @@ public class ChatActivity extends AppCompatActivity {
                 if (b.model != null) markError(b.model, publicError);
                 telemetry("chat FAILED on engine " + engineOf(b) + " after " + (ms / 1000)
                         + "s: " + err + " | sent " + b.reqShape);
-                onError((byok ? "Provider error: " : ModelPrefs.AETHER_LABEL + " error: ") + publicError, prompt);
+                finishRun(b, "error", (byok ? "Provider error: " : ModelPrefs.AETHER_LABEL + " error: ") + publicError);
             } else {
                 if (b.model != null) b.model.status = ChatMessage.STATUS_OK;
-                String who = publicModelLabel(b.model == null ? null : b.model.engine);
-                b.meta.setText(who + " · " + (ms / 1000) + "s");
-                b.meta.setVisibility(View.VISIBLE);
+                finishRun(b, "ok", "");
                 if (!reportedFirstStream) {
                     reportedFirstStream = true;
                     telemetry("chat OK on engine " + engineOf(b) + " in " + (ms / 1000)
@@ -2468,10 +2009,10 @@ public class ChatActivity extends AppCompatActivity {
         @Override public void run() {
             AssistantBubble b = liveBubble;
             if (b == null || cancelFlag == null) return;
-            long secs = (System.currentTimeMillis() - turnStart) / 1000;
-            String who = publicModelLabel(b.model == null ? null : b.model.engine);
-            b.meta.setText(who + " · " + secs + "s · streaming…");
-            b.meta.setVisibility(View.VISIBLE);
+            if (onScreen(b) && System.currentTimeMillis() - lastFactAt > 4000) {
+                long secs = (System.currentTimeMillis() - turnStart) / 1000;
+                runView.waiting(publicModelLabel(b.model == null ? null : b.model.engine) + " · " + secs + "s");
+            }
             ui.postDelayed(this, 1000);
         }
     };

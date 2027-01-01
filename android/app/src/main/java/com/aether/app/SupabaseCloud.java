@@ -29,7 +29,7 @@ final class SupabaseCloud {
             HttpURLConnection connection = null;
             try {
                 JSONObject row = new JSONObject().put("user_id", session.userId).put("local_id", chat.id)
-                        .put("title", chat.title == null ? "New chat" : chat.title).put("payload", chat.toJson());
+                        .put("title", chat.title == null ? "New chat" : chat.title).put("payload", withoutRunLog(chat.toJson()));
                 connection = (HttpURLConnection) new URL(SupabaseAuth.PROJECT_URL
                         + "/rest/v1/chat_sessions?on_conflict=user_id,local_id").openConnection();
                 connection.setRequestMethod("POST"); connection.setConnectTimeout(12000); connection.setReadTimeout(20000);
@@ -47,6 +47,16 @@ final class SupabaseCloud {
                 // Local persistence remains authoritative when offline.
             } finally { if (connection != null) connection.disconnect(); }
         }, "aether-cloud-sync").start();
+    }
+
+    /** Reasoning and tool output stay on the device; they are not cloud-synced. */
+    private static JSONObject withoutRunLog(JSONObject chat) {
+        org.json.JSONArray messages = chat.optJSONArray("messages");
+        for (int i = 0; messages != null && i < messages.length(); i++) {
+            JSONObject m = messages.optJSONObject(i);
+            if (m != null) m.remove("run");
+        }
+        return chat;
     }
 
     private static void read(InputStream in) throws Exception {

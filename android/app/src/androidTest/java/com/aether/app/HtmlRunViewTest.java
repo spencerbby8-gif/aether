@@ -1,0 +1,116 @@
+package com.aether.app;
+
+import static org.junit.Assert.assertTrue;
+
+import android.content.Context;
+import android.content.Intent;
+import android.view.View;
+import android.webkit.WebView;
+import android.widget.EditText;
+
+import androidx.test.core.app.ActivityScenario;
+import androidx.test.core.app.ApplicationProvider;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+
+import com.aether.app.core.ChatMessage;
+import com.aether.app.core.ChatSession;
+import com.aether.app.core.ChatStore;
+
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** The real activity driving the real run page: a saved run, then a real send. */
+@RunWith(AndroidJUnit4.class)
+public class HtmlRunViewTest {
+
+    private static JSONObject f(String type, long at, Object... pairs) throws Exception {
+        JSONObject o = new JSONObject().put("t", type).put("at", at);
+        for (int i = 0; i + 1 < pairs.length; i += 2) o.put((String) pairs[i], pairs[i + 1]);
+        return o;
+    }
+
+    private static String js(ActivityScenario<ChatActivity> s, String script) throws Exception {
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<String> out = new AtomicReference<>("");
+        s.onActivity(a -> {
+            View run = a.findViewById(R.id.run_view);
+            WebView web = (WebView) ((RunView) run).getChildAt(0);
+            web.evaluateJavascript(script, v -> { out.set(v); done.countDown(); });
+        });
+        done.await(10, TimeUnit.SECONDS);
+        return out.get();
+    }
+
+    private static void waitFor(ActivityScenario<ChatActivity> s, String condition) throws Exception {
+        for (int i = 0; i < 60; i++) {
+            if ("true".equals(js(s, condition))) return;
+            Thread.sleep(500);
+        }
+        shot("failure");
+        throw new AssertionError("never true: " + condition + " page=" + js(s, "document.body.innerText"));
+    }
+
+    private static void shot(String name) throws Exception {
+        Context c = ApplicationProvider.getApplicationContext();
+        File dir = new File(c.getExternalFilesDir(null), "runview");
+        dir.mkdirs();
+        Thread.sleep(1200);
+        try (FileOutputStream out = new FileOutputStream(new File(dir, name + ".png"))) {
+            InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot()
+                    .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
+        }
+    }
+
+    @Test
+    public void savedRunReplaysAndRealSendAnimates() throws Exception {
+        Context c = ApplicationProvider.getApplicationContext();
+        AetherPrefs.markDisclaimerSeen(c);
+        ChatStore store = new ChatStore(new File(c.getFilesDir(), "chats"));
+        ChatSession chat = store.create("Run view check");
+        ChatMessage user = new ChatMessage(ChatMessage.ROLE_USER);
+        user.content = "Write report.md and verify it";
+        user.ts = 1000;
+        chat.messages.add(user);
+        ChatMessage m = new ChatMessage(ChatMessage.ROLE_ASSISTANT);
+        m.ts = 1001;
+        m.content = "report.md is written and verified.";
+        m.addRun(f("begin", 1000));
+        m.addRun(f("reason", 2000, "text", "I will write the file, then count its lines."));
+        m.addRun(f("call", 5000, "name", "run_command", "args",
+                new JSONObject().put("command", "cat > report.md <<'EOF'\n# Report\n- ok\nEOF\nwc -l report.md").toString()));
+        m.addRun(f("result", 6000, "tool", "run_command", "ok", true, "raw", "2 report.md"));
+        m.addRun(f("delta", 7000, "text", m.content));
+        m.addRun(f("end", 8000, "status", "ok", "model", "Aether"));
+        chat.messages.add(m);
+        store.save(chat);
+        AetherPrefs.lastChat(c, chat.id);
+
+        Intent intent = new Intent(c, ChatActivity.class);
+        try (ActivityScenario<ChatActivity> s = ActivityScenario.launch(intent)) {
+            waitFor(s, "!!document.querySelector('.summary-block') && !!document.querySelector('.file-card')");
+            assertTrue(js(s, "document.querySelector('.cmd-body').innerText").contains("wc -l"));
+            shot("01-saved-run");
+            js(s, "document.getElementById('transcript').scrollTop=0;Scroller.setFollow(false)");
+            shot("02-saved-run-top");
+
+            s.onActivity(a -> {
+                ((EditText) a.findViewById(R.id.input)).setText("hello from the emulator");
+                a.findViewById(R.id.send_btn).performClick();
+            });
+            /* No credentials in CI: the real send path must end in the error banner. */
+            waitFor(s, "!!document.querySelector('.err-banner') "
+                    + "&& document.getElementById('transcript').innerText.indexOf('hello from the emulator')>=0");
+            js(s, "Scroller.setFollow(true)");
+            Thread.sleep(1500);
+            shot("03-real-send");
+        }
+    }
+}

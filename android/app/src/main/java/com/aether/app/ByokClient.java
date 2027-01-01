@@ -365,6 +365,11 @@ public final class ByokClient {
         if (choices == null || choices.length() == 0 || choices.optJSONObject(0) == null) return false;
         JSONObject delta = choices.optJSONObject(0).optJSONObject("delta");
         if (delta == null) delta = choices.optJSONObject(0).optJSONObject("message");
+        Object reasoning = delta == null ? null : delta.opt("reasoning_content");
+        if (!(reasoning instanceof String) && delta != null) reasoning = delta.opt("reasoning");
+        if (reasoning instanceof String && !((String) reasoning).isEmpty()) {
+            listener.onReasoning((String) reasoning);
+        }
         String content = delta == null ? "" : delta.optString("content", "");
         if (!content.isEmpty()) listener.onContent(content);
         return !content.isEmpty();

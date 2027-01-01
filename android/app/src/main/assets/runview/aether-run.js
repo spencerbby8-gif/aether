@@ -1072,7 +1072,7 @@ function resetAll() {
 }
 
 function play() {
-  if (!window.AETHER_LIVE) Sched.load(scenario()); /* in-app: real events only */
+  Sched.load(scenario());
   Sched.start();
 }
 
