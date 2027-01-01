@@ -2,7 +2,7 @@ package com.aether.app;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
-import android.content.res.Configuration;
+import android.graphics.Color;
 import android.util.AttributeSet;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
@@ -86,11 +86,12 @@ public final class RunView extends FrameLayout {
     void clear() { op("clear", new JSONObject()); }
 
     void prefs(boolean activity, boolean animations) {
-        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
+        /* Follow the colour the rest of the screen actually resolved to. */
+        int bg = getContext().getColor(R.color.aether_bg);
+        boolean light = Color.red(bg) + Color.green(bg) + Color.blue(bg) > 3 * 128;
         JSONObject o = new JSONObject();
         try {
-            o.put("light", !night).put("activity", activity).put("animations", animations);
+            o.put("light", light).put("activity", activity).put("animations", animations);
         } catch (Exception ignored) { }
         op("prefs", o);
     }

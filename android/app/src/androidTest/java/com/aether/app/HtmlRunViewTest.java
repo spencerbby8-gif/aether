@@ -99,6 +99,8 @@ public class HtmlRunViewTest {
         Instrumentation in = InstrumentationRegistry.getInstrumentation();
         /* Not ActivityScenario: it waits for idle, which live animations never reach. */
         Instrumentation.ActivityMonitor monitor = in.addMonitor(ChatActivity.class.getName(), null, false);
+        /* The launcher activity normally applies the theme before chat opens. */
+        in.runOnMainSync(() -> AetherPrefs.applyTheme(c));
         c.startActivity(new Intent(c, ChatActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         ChatActivity a = (ChatActivity) monitor.waitForActivityWithTimeout(30_000);
         assertTrue("ChatActivity did not start", a != null);
@@ -118,6 +120,29 @@ public class HtmlRunViewTest {
         js(a, "Scroller.setFollow(true);Scroller.wake()");
         Thread.sleep(1500);
         shot("03-real-send");
+
+        /* A run in progress, fed through the same RunView the engine events use. */
+        RunView run = a.findViewById(R.id.run_view);
+        JSONObject think = f("reason", 2000, "text",
+                "The user wants the file checked. I will list it first, then read it,\n"
+                + "and only report what the command actually prints.");
+        JSONObject call = f("call", 5000, "name", "run_command", "args",
+                new JSONObject().put("command", "ls -la /workspace").toString());
+        in.runOnMainSync(() -> {
+            run.clear();
+            run.user("Check my workspace", new org.json.JSONArray(), false);
+            try {
+                run.fact("live", f("begin", 1000), false);
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+            run.fact("live", think, false);
+        });
+        Thread.sleep(500);
+        shot("04-live-thinking");
+        in.runOnMainSync(() -> run.fact("live", call, false));
+        waitFor(a, "!!document.querySelector('.cmd-card')");
+        shot("05-live-command");
         a.finish();
     }
 }
