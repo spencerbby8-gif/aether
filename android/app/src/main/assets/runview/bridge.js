@@ -30,6 +30,32 @@
   ].join('\n');
   document.head.appendChild(style);
 
+  /* Same auto-follow as the engine, but the frame loop sleeps once it has caught
+     up (an always-running loop keeps a phone rendering while nothing changes). */
+  Scroller.init = function (box, pill) {
+    var self = this, running = false;
+    this.el = box; this.pill = pill;
+    box.style.scrollBehavior = 'auto';
+    function pause() { self.setFollow(false); }
+    box.addEventListener('wheel', pause, { passive: true });
+    box.addEventListener('touchmove', pause, { passive: true });
+    box.addEventListener('scroll', function () { if (box.scrollTop >= self.maxY() - 6) self.setFollow(true); });
+    pill.addEventListener('click', function () { self.setFollow(true); wake(); });
+    function step() {
+      var d = self.maxY() - box.scrollTop;
+      if (!self.follow || d <= 1) { running = false; return; }
+      var before = box.scrollTop;
+      box.scrollTop += Math.max(1, d * self.lerp);
+      if (box.scrollTop === before) { running = false; return; }
+      requestAnimationFrame(step);
+    }
+    function wake() { if (!running) { running = true; requestAnimationFrame(step); } }
+    this.wake = wake;
+    new MutationObserver(wake).observe(box, { childList: true, subtree: true, characterData: true, attributes: true });
+    window.addEventListener('resize', wake);
+    box.addEventListener('transitionend', wake);
+  };
+
   var Native = window.AetherNative || {};
   var transcript = function () { return document.getElementById('transcript'); };
 
@@ -535,6 +561,7 @@
       transcript().appendChild(w);
     });
     Scroller.setFollow(true);
+    if (Scroller.wake) Scroller.wake();
   }
 
   function clear() {

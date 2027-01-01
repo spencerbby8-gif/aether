@@ -2,13 +2,13 @@ package com.aether.app;
 
 import static org.junit.Assert.assertTrue;
 
+import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.view.View;
 import android.webkit.WebView;
 import android.widget.EditText;
 
-import androidx.test.core.app.ActivityScenario;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -37,10 +37,10 @@ public class HtmlRunViewTest {
         return o;
     }
 
-    private static String js(ActivityScenario<ChatActivity> s, String script) throws Exception {
+    private static String js(ChatActivity a, String script) throws Exception {
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<String> out = new AtomicReference<>("");
-        s.onActivity(a -> {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
             View run = a.findViewById(R.id.run_view);
             WebView web = (WebView) ((RunView) run).getChildAt(0);
             web.evaluateJavascript(script, v -> { out.set(v); done.countDown(); });
@@ -49,13 +49,13 @@ public class HtmlRunViewTest {
         return out.get();
     }
 
-    private static void waitFor(ActivityScenario<ChatActivity> s, String condition) throws Exception {
+    private static void waitFor(ChatActivity a, String condition) throws Exception {
         for (int i = 0; i < 60; i++) {
-            if ("true".equals(js(s, condition))) return;
+            if ("true".equals(js(a, condition))) return;
             Thread.sleep(500);
         }
         shot("failure");
-        throw new AssertionError("never true: " + condition + " page=" + js(s, "document.body.innerText"));
+        throw new AssertionError("never true: " + condition + " page=" + js(a, "document.body.innerText"));
     }
 
     private static void shot(String name) throws Exception {
@@ -93,24 +93,28 @@ public class HtmlRunViewTest {
         store.save(chat);
         AetherPrefs.lastChat(c, chat.id);
 
-        Intent intent = new Intent(c, ChatActivity.class);
-        try (ActivityScenario<ChatActivity> s = ActivityScenario.launch(intent)) {
-            waitFor(s, "!!document.querySelector('.summary-block') && !!document.querySelector('.file-card')");
-            assertTrue(js(s, "document.querySelector('.cmd-body').innerText").contains("wc -l"));
-            shot("01-saved-run");
-            js(s, "document.getElementById('transcript').scrollTop=0;Scroller.setFollow(false)");
-            shot("02-saved-run-top");
+        Instrumentation in = InstrumentationRegistry.getInstrumentation();
+        /* Not ActivityScenario: it waits for idle, which live animations never reach. */
+        Instrumentation.ActivityMonitor monitor = in.addMonitor(ChatActivity.class.getName(), null, false);
+        c.startActivity(new Intent(c, ChatActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        ChatActivity a = (ChatActivity) monitor.waitForActivityWithTimeout(30_000);
+        assertTrue("ChatActivity did not start", a != null);
+        waitFor(a, "!!document.querySelector('.summary-block') && !!document.querySelector('.file-card')");
+        assertTrue(js(a, "document.querySelector('.cmd-body').innerText").contains("wc -l"));
+        shot("01-saved-run");
+        js(a, "document.getElementById('transcript').scrollTop=0;Scroller.setFollow(false)");
+        shot("02-saved-run-top");
 
-            s.onActivity(a -> {
-                ((EditText) a.findViewById(R.id.input)).setText("hello from the emulator");
-                a.findViewById(R.id.send_btn).performClick();
-            });
-            /* No credentials in CI: the real send path must end in the error banner. */
-            waitFor(s, "!!document.querySelector('.err-banner') "
-                    + "&& document.getElementById('transcript').innerText.indexOf('hello from the emulator')>=0");
-            js(s, "Scroller.setFollow(true)");
-            Thread.sleep(1500);
-            shot("03-real-send");
-        }
+        in.runOnMainSync(() -> {
+            ((EditText) a.findViewById(R.id.input)).setText("hello from the emulator");
+            a.findViewById(R.id.send_btn).performClick();
+        });
+        /* No credentials in CI: the real send path must end in the error banner. */
+        waitFor(a, "!!document.querySelector('.err-banner') "
+                + "&& document.getElementById('transcript').innerText.indexOf('hello from the emulator')>=0");
+        js(a, "Scroller.setFollow(true);Scroller.wake()");
+        Thread.sleep(1500);
+        shot("03-real-send");
+        a.finish();
     }
 }
